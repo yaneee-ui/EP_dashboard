@@ -1009,17 +1009,9 @@ DATA_BASIS_NOTES = [
 
 # ---- EP + 쇼핑검색광고 APP 합산 보기 ----
 # 11/19부터 EP APP 실적 일부가 쇼핑검색광고(광고 채널) APP로 분리 집계돼서, 이 날짜 이후
-# 광고 APP 거래액을 EP에 더해 주면 전년 EP와 같은 기준이 된다. 합산 원본(★일자별실적_A_M_P_전채널)은
-# BPU·회원구분·카테고리 구분이 없어서 'BPU Total · 회원구분 전체' 행에만 더한다.
+# 광고 APP 실적을 EP에 더해 주면 전년 EP와 같은 기준이 된다. 원본 하나(카테고리 x BPU x 신규여부)로
+# 전체/BPU/카테고리/신규를 모두 만들기 때문에 켜도 전체 = BPU합 = 카테고리합이 유지된다.
 EP_AD_APP_START = pd.Timestamp("2026-11-19")
-
-
-def ad_app_daily_add(df_ad):
-    """합산할 일자별 광고 APP 거래액·주문고객수 (EP_AD_APP_START 이후만). index=날짜."""
-    if df_ad is None or df_ad.empty:
-        return pd.DataFrame(columns=["거래액", "주문고객수"])
-    a = df_ad[(df_ad["채널"] == "광고") & (df_ad["디바이스"] == "A") & (df_ad["날짜"] >= EP_AD_APP_START)]
-    return a.groupby("날짜")[["거래액", "주문고객수"]].sum()
 
 
 def _add_ad_metrics(df, add, keys, base_mask):
@@ -1055,67 +1047,63 @@ def _add_ad_metrics(df, add, keys, base_mask):
     return missing
 
 
-def apply_ep_ad_app(df_traffic, df_total_daily, df_ad, df_ad_cat=None, df_category=None):
+def apply_ep_ad_app(df_traffic, df_total_daily, df_ad_cat, df_category=None):
     """EP 실적에 쇼핑검색광고 APP 실적을 더한 복사본을 돌려준다 (원본 DataFrame은 건드리지 않음).
-    반환: (df_traffic, df_total_daily, df_category, info)
-    - df_traffic BPU Total·회원구분 전체: 일자별 원본(df_ad) 광고 A 합계
-    - df_traffic e-영업1~4 전체/신규, Total 신규: 카테고리 원본(df_ad_cat) 광고 A를 BPU별로 합산
-      (신규 = 당년신규여부 Y — EP 신규 실적과 같은 기준인 것 확인함)
-    - df_category 브랜드=전체 행(카테고리별 + 카테고리=전체), 회원구분 전체/신규: 카테고리 원본 광고 A
+    반환: (df_traffic, df_total_daily, df_category, missing) — missing은 붙일 행이 없던 거래액 합.
+    - df_traffic: BPU Total·e-영업1~4 x 회원구분 전체/신규 (신규 = 당년신규여부 Y, EP 신규와 같은 기준)
+    - df_category: 브랜드=전체 행(카테고리별 + 카테고리=전체) x 회원구분 전체/신규
     - df_total_daily: 채널 EP에 더하고 광고에서 같은 금액을 뺀다 (전체는 그대로)
     회원/기존/비회원, 브랜드·상품 단위, 트래픽은 원본에 구분이 없어서 그대로 둔다.
-    info: {"cat_last": 카테고리 원본 마지막 날짜 또는 None, "missing": 붙일 행이 없던 거래액}"""
-    info = {"cat_last": None, "missing": 0.0}
-    add = ad_app_daily_add(df_ad)
-    if add.empty:
-        return df_traffic, df_total_daily, df_category, info
-    tr = df_traffic.copy().reset_index(drop=True)
+    주문고객수는 카테고리·BPU별 값을 더한 것이라, 여러 카테고리에서 산 고객은 중복된다(전체 구매객수 기준 +1~2%)."""
+    if df_ad_cat is None or df_ad_cat.empty:
+        return df_traffic, df_total_daily, df_category, 0.0
+    ac = df_ad_cat[(df_ad_cat["디바이스"] == "A") & (df_ad_cat["날짜"] >= EP_AD_APP_START)]
+    if ac.empty:
+        return df_traffic, df_total_daily, df_category, 0.0
     _cols = ["거래액", "주문고객수"]
-    tr_add = [add.reset_index().assign(BPU="Total", 회원구분="전체")]
-    cat_add = None
-    if df_ad_cat is not None and not df_ad_cat.empty:
-        ac = df_ad_cat[(df_ad_cat["디바이스"] == "A") & (df_ad_cat["날짜"] >= EP_AD_APP_START)]
-        if not ac.empty:
-            info["cat_last"] = ac["날짜"].max()
-            seg = pd.concat([ac.assign(회원구분="전체"), ac[ac["신규"] == "Y"].assign(회원구분="신규")])
-            by_bpu = seg.groupby(["날짜", "BPU", "회원구분"], as_index=False)[_cols].sum()
-            tr_add.append(by_bpu)
-            tr_add.append(by_bpu[by_bpu["회원구분"] == "신규"].groupby(["날짜", "회원구분"], as_index=False)[_cols].sum().assign(BPU="Total"))
-            by_cat = seg.groupby(["날짜", "BPU", "카테고리", "회원구분"], as_index=False)[_cols].sum()
-            cat_add = pd.concat([by_cat, by_bpu.assign(카테고리="전체")], ignore_index=True)
+    seg = pd.concat([ac.assign(회원구분="전체"), ac[ac["신규"] == "Y"].assign(회원구분="신규")])
+    by_bpu = seg.groupby(["날짜", "BPU", "회원구분"], as_index=False)[_cols].sum()
+    by_total = seg.groupby(["날짜", "회원구분"], as_index=False)[_cols].sum().assign(BPU="Total")
+    by_cat = seg.groupby(["날짜", "BPU", "카테고리", "회원구분"], as_index=False)[_cols].sum()
+
     keys = ["날짜", "BPU", "회원구분"]
-    info["missing"] += _add_ad_metrics(tr, pd.concat(tr_add, ignore_index=True)[keys + _cols], keys, tr["BPU"].notna())
+    tr = df_traffic.copy().reset_index(drop=True)
+    missing = _add_ad_metrics(tr, pd.concat([by_total, by_bpu], ignore_index=True)[keys + _cols], keys, tr["BPU"].notna())
 
     cat = df_category
-    if cat_add is not None and cat is not None and not cat.empty and "브랜드" in cat.columns:
+    if cat is not None and not cat.empty and "브랜드" in cat.columns:
         cat = cat.copy().reset_index(drop=True)
-        info["missing"] += _add_ad_metrics(cat, cat_add, ["날짜", "BPU", "카테고리", "회원구분"], cat["브랜드"] == "전체")
+        cat_add = pd.concat([by_cat, by_bpu.assign(카테고리="전체")], ignore_index=True)
+        missing += _add_ad_metrics(cat, cat_add, ["날짜", "BPU", "카테고리", "회원구분"], cat["브랜드"] == "전체")
 
     td = df_total_daily
     if td is not None and not td.empty:
         td = td.copy()
+        add = ac.groupby("날짜")["거래액"].sum()
         for ch, sign in (("EP", 1), ("광고", -1)):
             mm = (td["채널"] == ch) & td["날짜"].isin(add.index)
-            td.loc[mm, "거래액"] = td.loc[mm, "거래액"].astype(float) + sign * td.loc[mm, "날짜"].map(add["거래액"]).values
-    return tr, td, cat, info
+            td.loc[mm, "거래액"] = td.loc[mm, "거래액"].astype(float) + sign * td.loc[mm, "날짜"].map(add).values
+    return tr, td, cat, missing
 
 
-def render_data_basis_notes(last_date=None, ad_app_on=None, ad_app_last=None, ad_app_cat_last=None):
+def render_data_basis_notes(last_date=None, ad_app_on=None, ad_app_last=None):
     """집계 기준 변경 안내(한 줄 박스). last_date가 변경 시점보다 앞이면 표시하지 않는다.
     ad_app_on: 'EP + 쇼검 APP 합산' 버튼 상태(True/False). None이면 버튼 안내 없이 기존 문구만."""
     if ad_app_on and (last_date is None or pd.Timestamp(last_date) >= EP_AD_APP_START):
         _upto = f" (쇼검 APP 원본 ~{pd.Timestamp(ad_app_last):%m/%d})" if ad_app_last is not None else ""
+        # 쇼검 APP 원본이 EP실적보다 늦으면, 그 뒤 날짜는 EP만이라 전년비가 낮게 보인다
+        _late = (f"<b style='color:#c2410c;'>⚠️ {pd.Timestamp(ad_app_last) + pd.Timedelta(days=1):%m/%d}부터는 쇼검 APP 원본이 "
+                 "아직 없어서 EP만 보여요.</b> "
+                 if ad_app_last is not None and last_date is not None
+                 and pd.Timestamp(ad_app_last) < pd.Timestamp(last_date) else "")
         st.markdown(
             "<div style='background:#ecfdf5;border:1px solid #a7f3d0;border-left:4px solid #10b981;border-radius:8px;"
             "padding:7px 12px;margin:2px 0 8px;font-size:0.82rem;color:#065f46;line-height:1.55;'>"
             "✅ <b>EP + 쇼검 APP 합산 보기 중</b> · 11/19 이후 EP 거래액·구매객수에 쇼핑검색광고 APP 실적을 더했어요"
             f"{_upto}. 전년은 EP 그대로라 기존과 같은 기준으로 비교돼요. "
-            + (
-                f"<b>전체 · BPU별 · 카테고리별 · 신규</b>까지 반영돼요(카테고리 원본 ~{pd.Timestamp(ad_app_cat_last):%m/%d}). "
-                "회원/기존/비회원·브랜드·상품·채널별 화면은 원본 그대로예요. "
-                if ad_app_cat_last is not None else
-                "<b>BPU 전체 · 회원구분 전체</b> 실적에만 반영돼요(BPU별·회원/신규별·카테고리·상품·채널별 화면은 원본 그대로). "
-            ) +
+            "<b>전체 · BPU별 · 카테고리별 · 신규</b>까지 반영돼요"
+            "(회원/기존/비회원·브랜드·상품·채널별 화면은 원본 그대로). "
+            f"{_late}"
             "트래픽은 그대로라 CR은 조금 높게 보일 수 있어요. 사이드바 '보기 기준'에서 끌 수 있어요.</div>",
             unsafe_allow_html=True,
         )
