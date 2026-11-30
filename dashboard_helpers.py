@@ -29,6 +29,29 @@ def _ref_str(val, is_pct=False):
     return f" <span style='color:#9ca3af'>({val:,.0f})</span>"
 
 
+def coupon_weekday_yoy(coupon_daily, gmv_daily, period, unit, first_date, coupon_last, gmv_last):
+    """쿠폰 비용(일별/주별)의 전년 동요일(364일 전) 값을 (쿠폰할인, 거래액, 비용률%)로 돌려준다.
+    coupon_daily / gmv_daily: 날짜 index의 일자별 합계(거래 없는 날은 빠져 있어도 됨), period: 일별=그날, 주별=그 주 월요일.
+    - 진행 중인 주는 올해 데이터가 있는 날짜까지만, 작년도 같은 요일까지만 더한다(7일치와 비교하지 않도록).
+    - 쿠폰과 거래액의 마지막 날짜가 다르면 각각 자기 마지막 날짜까지만 비교한다.
+    - 작년 구간이 데이터 시작일(first_date)보다 앞이면 일부만 더해지므로 비교하지 않는다(None)."""
+    shift = pd.Timedelta(days=364)
+    start = pd.Timestamp(period)
+    end = raw_cutoff_date(start, unit)
+    if start - shift < pd.Timestamp(first_date):
+        return None, None, None
+
+    def _prev_sum(s, last):
+        stop = min(end, pd.Timestamp(last))
+        if stop < start:
+            return None
+        return float(s[(s.index >= start - shift) & (s.index <= stop - shift)].sum())
+
+    coupon, gmv = _prev_sum(coupon_daily, coupon_last), _prev_sum(gmv_daily, gmv_last)
+    rate = coupon / gmv * 100 if (coupon is not None and gmv is not None and gmv > 0) else None
+    return coupon, gmv, rate
+
+
 def _status_entry(df, date_col):
     if df is None or df.empty or date_col not in df.columns:
         return None, None, None

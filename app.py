@@ -33,7 +33,7 @@ from utils import metric_kpi_stats, metric_period_series, week_start_label
 from styles import CUSTOM_CSS
 from insight_card import render_insight_card
 from dashboard_helpers import (
-    _ref_str, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
+    _ref_str, coupon_weekday_yoy, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
     render_week_range_filter, aggregate_traffic, FF_BRAND_CODE, exclude_ff_brand,
     exclude_ff_from_traffic, _weekly_of_year, _week_labels_for_year, _correct_partial_week_yoy,
     aggregate_ep, build_weekly_report_excel, build_forecast_excel, render_excel_download,
@@ -3316,12 +3316,12 @@ if side["page"].startswith("9."):
             _combined_full["비용률"] = (_combined_full["쿠폰할인"] / _combined_full["거래액"] * 100).where(_combined_full["거래액"] > 0)
             _combined_full = _combined_full.sort_index()
             _period_fmt = lambda d: d.strftime("%Y년 %m월")
-            _prev_label, _has_yoy = "전월비", True
+            _prev_label = "전월비"
             _step = pd.DateOffset(months=1)
 
         # ============================================================
         # 일별/주별 조회: 일자별 상세(ep_coupon_daily.csv) 사용
-        # 참고: 이제 원본에 25년치도 있지만, 일/주별 전년비교 로직은 아직 미구현 상태(항상 _has_yoy=False)
+        # 전년비교는 동요일(364일 전) 기준 — coupon_weekday_yoy 참고 (월별은 작년 같은 달)
         # ============================================================
         else:
             if coupon_bpu in BPU_GROUPS:
@@ -3334,7 +3334,9 @@ if side["page"].startswith("9."):
                 _cpd_sub = _cpd_sub[_cpd_sub["쿠폰유형"] == coupon_type_sel]
 
             _rule = "D" if coupon_unit == "일별" else "W-SUN"
-            _coupon_series = _cpd_sub.groupby("날짜")["쿠폰할인"].sum().resample(_rule).sum()
+            _cp_by_day = _cpd_sub.groupby("날짜")["쿠폰할인"].sum().sort_index()
+            _gmv_by_day = _bpu_gmv_source(coupon_bpu).groupby("날짜")["거래액"].sum().astype("float64").sort_index()
+            _coupon_series = _cp_by_day.resample(_rule).sum()
             _gmv_series = _bpu_gmv_source(coupon_bpu).set_index("날짜")["거래액"].resample(_rule).sum()
             if coupon_unit == "주별":
                 _coupon_series.index = _coupon_series.index - pd.Timedelta(days=6)
@@ -3347,8 +3349,23 @@ if side["page"].startswith("9."):
             _combined_full = _combined_full.sort_index()
             _prev_label_txt = "전일비" if coupon_unit == "일별" else "전주비"
             _period_fmt = (lambda d: d.strftime("%Y-%m-%d")) if coupon_unit == "일별" else week_start_label
-            _prev_label, _has_yoy = _prev_label_txt, False
+            _prev_label = _prev_label_txt
             _step = {"일별": pd.DateOffset(days=1), "주별": pd.DateOffset(weeks=1)}[coupon_unit]
+
+        _yoy_label = "전년동기비" if coupon_unit == "월별" else "전년동요일비"
+
+        def _cp_yoy(period):
+            """그 기간의 전년 (쿠폰할인, 거래액, 비용률). 월별 = 작년 같은 달, 일별/주별 = 364일 전 같은 요일."""
+            if coupon_unit == "월별":
+                _py = period - pd.DateOffset(years=1)
+                if _py not in _combined_full.index:
+                    return None, None, None
+                return tuple(_combined_full.loc[_py, c] for c in ("쿠폰할인", "거래액", "비용률"))
+            return coupon_weekday_yoy(
+                _cp_by_day, _gmv_by_day, period, coupon_unit,
+                first_date=max(df_coupon_daily["날짜"].min(), df_traffic["날짜"].min()),
+                coupon_last=df_coupon_daily["날짜"].max(), gmv_last=df_traffic["날짜"].max(),
+            )
 
         if _combined_full.empty:
             st.warning("해당 조건에 데이터가 없습니다.")
@@ -3368,7 +3385,6 @@ if side["page"].startswith("9."):
                 st.warning("선택한 기준일자에 데이터가 없습니다.")
             else:
                 _prev_period = _latest - _step
-                _prev_year = _latest - pd.DateOffset(years=1)
 
                 _cur_coupon = _combined.loc[_latest, "쿠폰할인"]
                 _cur_gmv = _combined.loc[_latest, "거래액"]
@@ -3381,14 +3397,18 @@ if side["page"].startswith("9."):
                 _prev_coupon = _combined_full.loc[_prev_period, "쿠폰할인"] if _prev_period in _combined_full.index else None
                 _prev_gmv = _combined_full.loc[_prev_period, "거래액"] if _prev_period in _combined_full.index else None
                 _prev_rate = _combined_full.loc[_prev_period, "비용률"] if _prev_period in _combined_full.index else None
-                if _has_yoy:
-                    _yoy_coupon = _combined_full.loc[_prev_year, "쿠폰할인"] if _prev_year in _combined_full.index else None
-                    _yoy_gmv = _combined_full.loc[_prev_year, "거래액"] if _prev_year in _combined_full.index else None
-                    _yoy_rate = _combined_full.loc[_prev_year, "비용률"] if _prev_year in _combined_full.index else None
-                else:
-                    _yoy_coupon = _yoy_gmv = _yoy_rate = None
+                _yoy_coupon, _yoy_gmv, _yoy_rate = _cp_yoy(_latest)
 
-                _yoy_note = "" if _has_yoy else " · <span style='color:#9ca3af'>일별/주별 전년비교는 아직 지원 예정 기능이에요</span>"
+                _yoy_note = ""
+                if coupon_unit != "월별":
+                    _cp_end = min(raw_cutoff_date(_latest, coupon_unit), df_coupon_daily["날짜"].max())
+                    _cp_p0, _cp_p1 = _latest - pd.Timedelta(days=364), _cp_end - pd.Timedelta(days=364)
+                    _yoy_note = (
+                        " · 전년 데이터 없음" if _yoy_coupon is None else
+                        f" · 전년 동요일: {_cp_p0:%Y-%m-%d}" + (f" ~ {_cp_p1:%m-%d}" if coupon_unit == "주별" else "")
+                    )
+                    if coupon_unit == "주별" and _cp_end < raw_cutoff_date(_latest, coupon_unit):
+                        _yoy_note += f" (진행 중인 주라 작년도 {(_cp_end - _latest).days + 1}일치만 비교)"
                 st.markdown(
                     f"<div class='chart-caption'>{coupon_bpu} · {coupon_type_sel} · {coupon_unit} · 기준: {_period_fmt(_latest)}{_yoy_note}"
                     f"{_ad_tag(True, _latest, coupon_unit)}</div>",
@@ -3396,10 +3416,7 @@ if side["page"].startswith("9."):
                 )
                 kc1, kc2, kc3 = st.columns(3)
                 with kc1:
-                    _yoy_line = (
-                        f"전년동기비 {format_delta_html(_delta_pct(_cur_coupon, _yoy_coupon))}{_ref_str(_yoy_coupon)}<br/>"
-                        if _has_yoy else ""
-                    )
+                    _yoy_line = f"{_yoy_label} {format_delta_html(_delta_pct(_cur_coupon, _yoy_coupon))}{_ref_str(_yoy_coupon)}<br/>"
                     st.markdown(
                         f"<div style='background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;min-height:150px;'>"
                         f"<div style='color:#6b7280;font-size:0.8rem;margin-bottom:4px;'>쿠폰할인</div>"
@@ -3410,10 +3427,7 @@ if side["page"].startswith("9."):
                         f"</div></div>", unsafe_allow_html=True,
                     )
                 with kc2:
-                    _yoy_line2 = (
-                        f"전년동기비 {format_delta_html(_delta_pct(_cur_gmv, _yoy_gmv))}{_ref_str(_yoy_gmv)}<br/>"
-                        if _has_yoy else ""
-                    )
+                    _yoy_line2 = f"{_yoy_label} {format_delta_html(_delta_pct(_cur_gmv, _yoy_gmv))}{_ref_str(_yoy_gmv)}<br/>"
                     st.markdown(
                         f"<div style='background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;min-height:150px;'>"
                         f"<div style='color:#6b7280;font-size:0.8rem;margin-bottom:4px;'>거래액(기존 대시보드 기준)</div>"
@@ -3425,11 +3439,8 @@ if side["page"].startswith("9."):
                     )
                 with kc3:
                     _rate_prev_delta = (_cur_rate - _prev_rate) if (_prev_rate is not None and pd.notna(_prev_rate) and pd.notna(_cur_rate)) else None
-                    _rate_yoy_delta = (_cur_rate - _yoy_rate) if (_has_yoy and _yoy_rate is not None and pd.notna(_yoy_rate) and pd.notna(_cur_rate)) else None
-                    _yoy_line3 = (
-                        f"전년동기비 {format_delta_html(_rate_yoy_delta) if _rate_yoy_delta is not None else '-'}p{_ref_str(_yoy_rate, True)}<br/>"
-                        if _has_yoy else ""
-                    )
+                    _rate_yoy_delta = (_cur_rate - _yoy_rate) if (_yoy_rate is not None and pd.notna(_yoy_rate) and pd.notna(_cur_rate)) else None
+                    _yoy_line3 = f"{_yoy_label} {format_delta_html(_rate_yoy_delta) if _rate_yoy_delta is not None else '-'}p{_ref_str(_yoy_rate, True)}<br/>"
                     st.markdown(
                         f"<div style='background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;min-height:150px;'>"
                         f"<div style='color:#6b7280;font-size:0.8rem;margin-bottom:4px;'>비용률 (쿠폰할인/거래액)</div>"
@@ -3641,22 +3652,27 @@ if side["page"].startswith("9."):
 
                 st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-                # 전년비 비교표는 월별 조회에서만 (일/주별 전년비교는 아직 미구현)
-                # 선택한 기간(_combined) 범위만 표에 나오되, 전년 값 조회는 _combined_full에서 한다.
-                if _has_yoy:
-                    st.markdown("**월별 전년비 비교**" + _ad_tag(), unsafe_allow_html=True)
+                # 전년비 비교표: 월별 = 작년 같은 달, 일별/주별 = 전년 동요일(364일 전).
+                # 일별은 위 '그래프 기간'에서 고른 날짜만, 주별은 전년 값이 있는 주만 보여준다.
+                st.markdown(f"**{coupon_unit} 전년비 비교**" + _ad_tag(True, _latest, coupon_unit), unsafe_allow_html=True)
+                _yoy_periods = _chart_series.index if coupon_unit == "일별" else _combined.index
+                _yoy_map = {_m: _cp_yoy(_m) for _m in _yoy_periods}
+                if coupon_unit != "월별":
+                    _yoy_map = {_m: v for _m, v in _yoy_map.items() if v[0] is not None or v[1] is not None}
+                    st.caption(
+                        "전년 = 364일 전 같은 요일"
+                        + (" · 위 '그래프 기간'에서 고른 날짜를 보여줘요." if coupon_unit == "일별"
+                           else "끼리(월~일) · 진행 중인 주는 작년도 같은 일수만큼만 비교해요.")
+                    )
+                if not _yoy_map:
+                    st.info("선택한 기간에는 비교할 전년 데이터가 없어요 (쿠폰 데이터는 2025년부터 있어요).")
+                else:
                     _yoy_rows = []
-                    for _m in sorted(_combined.index, reverse=True):
-                        _py = _m - pd.DateOffset(years=1)
+                    for _m in sorted(_yoy_map, reverse=True):
+                        _py_coupon, _py_gmv, _py_rate = _yoy_map[_m]
                         _cur_gmv_m = _combined.loc[_m, "거래액"]
                         _cur_coupon_m = _combined.loc[_m, "쿠폰할인"]
                         _cur_rate_m = _combined.loc[_m, "비용률"]
-                        if _py in _combined_full.index:
-                            _py_gmv = _combined_full.loc[_py, "거래액"]
-                            _py_coupon = _combined_full.loc[_py, "쿠폰할인"]
-                            _py_rate = _combined_full.loc[_py, "비용률"]
-                        else:
-                            _py_gmv = _py_coupon = _py_rate = None
                         _gmv_yoy = pct_delta_safe(_cur_gmv_m, _py_gmv) if _py_gmv else None
                         _coupon_yoy = pct_delta_safe(_cur_coupon_m, _py_coupon) if _py_coupon else None
                         _rate_yoy_pt = (_cur_rate_m - _py_rate) if (_py_rate is not None and pd.notna(_py_rate) and pd.notna(_cur_rate_m)) else None
@@ -3675,7 +3691,7 @@ if side["page"].startswith("9."):
                     _yoy_body = ""
                     for r in _yoy_rows:
                         _yoy_body += (
-                            f"<tr><td class='m'>{r['연월'].strftime('%Y년 %m월')}</td>"
+                            f"<tr><td class='m' style='white-space:nowrap;'>{_period_fmt(r['연월'])}</td>"
                             f"<td style='text-align:right;'>{_fmt_num(r['거래액'])}</td>"
                             f"<td style='text-align:right;color:#9ca3af;'>{_fmt_num(r['작년거래액'])}</td>"
                             f"<td style='text-align:right;'>{format_delta_html(r['거래액증감'])}</td>"
@@ -3687,8 +3703,8 @@ if side["page"].startswith("9."):
                             f"<td style='text-align:right;'>{format_delta_html(r['비용률증감'])}</td></tr>"
                         )
                     st.markdown(
-                        "<div style='overflow-x:auto;'><table class='summary-table'>"
-                        "<thead><tr><th>연월</th>"
+                        f"<div style='overflow:auto;{'' if coupon_unit == '월별' else 'max-height:560px;'}'><table class='summary-table'>"
+                        f"<thead><tr><th>{'연월' if coupon_unit == '월별' else '주차' if coupon_unit == '주별' else '날짜'}</th>"
                         "<th colspan='3' style='text-align:center;background:#eef2ff;'>거래액</th>"
                         "<th colspan='3' style='text-align:center;background:#fef3c7;'>쿠폰할인</th>"
                         "<th colspan='3' style='text-align:center;background:#fce7f3;'>비용률</th>"
@@ -3702,10 +3718,14 @@ if side["page"].startswith("9."):
                     )
 
                     _yoy_export = pd.DataFrame(_yoy_rows)
-                    _yoy_export["연월"] = _yoy_export["연월"].dt.strftime("%Y-%m")
-                    render_excel_download(_yoy_export, f"쿠폰비용_전년비교_{coupon_bpu}_{coupon_type_sel}.xlsx")
-                else:
-                    st.caption("ℹ️ 전년비 비교표는 월별 조회에서만 제공돼요 (일별/주별 전년비교는 아직 지원 예정 기능이에요).")
+                    if coupon_unit == "월별":
+                        _yoy_export["연월"] = _yoy_export["연월"].dt.strftime("%Y-%m")
+                        _yoy_xl = f"쿠폰비용_전년비교_{coupon_bpu}_{coupon_type_sel}.xlsx"
+                    else:
+                        _yoy_export["연월"] = _yoy_export["연월"].apply(_period_fmt)
+                        _yoy_export = _yoy_export.rename(columns={"연월": "날짜" if coupon_unit == "일별" else "주차"})
+                        _yoy_xl = f"쿠폰비용_전년비교_{coupon_bpu}_{coupon_type_sel}_{coupon_unit}.xlsx"
+                    render_excel_download(_yoy_export, _yoy_xl)
 
         # --- 구분별(자사/정상/이월/입점) 조회단위+기준시점으로 선택한 '그 기간'의 비용·비용률
         # — 상단 매체 필터(coupon_bpu)와 무관하게 전체 구분을 한번에 보여준다. ---
