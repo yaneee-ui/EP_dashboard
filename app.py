@@ -37,7 +37,7 @@ from dashboard_helpers import (
     render_week_range_filter, aggregate_traffic, FF_BRAND_CODE, exclude_ff_brand,
     exclude_ff_from_traffic, _weekly_of_year, _week_labels_for_year, _correct_partial_week_yoy,
     aggregate_ep, build_weekly_report_excel, build_forecast_excel, render_excel_download,
-    KIND_BPU, KIND_ORDER, render_data_basis_notes, apply_ep_ad_app, compute_weekly_monitor, render_weekly_monitor_html, build_weekly_monitor_excel, compute_kind_category_gap, decompose_gmv_yoy,
+    KIND_BPU, KIND_ORDER, render_data_basis_notes, apply_ep_ad_app, AD_APP_BADGE, EP_AD_APP_START, compute_weekly_monitor, render_weekly_monitor_html, build_weekly_monitor_excel, compute_kind_category_gap, decompose_gmv_yoy,
     LUXURY_KIND_OPTIONS, LUXURY_CUST_OPTIONS, LUXURY_METRIC_OPTIONS, luxury_has_segments, luxury_daily_by_channel, compute_luxury_channel_compare, compute_luxury_monthly_yoy,
     channel_all_daily, compute_channel_weekly_yoy, generate_channel_page_insights, stable_range, shift_prev_year,
     _truncate_by_range, compute_bpu_comparison_rows, render_bpu_comparison_table, compute_category_yoy_rows,
@@ -98,12 +98,31 @@ BRAND_LABELS = {code: brand_label(code) for code in BRAND_NAMES}  # 랭킹 차�
 # --- EP + 쇼핑검색광고 APP 합산 보기 (사이드바 '보기 기준' 버튼) ---
 df_ad_cat = load_ad_app_cat()
 _ad_app_last = df_ad_cat["날짜"].max() if not df_ad_cat.empty else None
+_raw_frames = {
+    "traffic": df_traffic, "category": df_category, "total_daily": df_total_daily,
+    "total_daily_seg": df_total_daily_seg, "chall": df_chall, "lux": df_lux,
+}  # 합산 전 원본 (홈 화면의 데이터 품질 점검은 항상 이걸로)
+_ad_on = False  # 실제로 합산된 상태인지 (버튼이 켜져 있고 쇼검 APP 데이터가 있을 때)
 if side["ep_ad_app"]:
     if df_ad_cat.empty:
         st.sidebar.warning("쇼검 APP 데이터(ep_ad_app_cat.csv)가 없어서 합산하지 못했어요.")
     else:
-        df_traffic, df_total_daily, df_category, _ = apply_ep_ad_app(
-            df_traffic, df_total_daily, df_ad_cat, df_category)
+        _adj = apply_ep_ad_app(_raw_frames, df_ad_cat)
+        df_traffic, df_category, df_total_daily = _adj["traffic"], _adj["category"], _adj["total_daily"]
+        df_total_daily_seg, df_chall, df_lux = _adj["total_daily_seg"], _adj["chall"], _adj["lux"]
+        _ad_on = True
+
+
+def _ad_tag(reflected=True, end=None, unit=None):
+    """쇼검 APP 합산이 실제로 반영된 부분의 제목에만 붙이는 초록 표시.
+    버튼이 꺼져 있거나 reflected=False(비회원·브랜드 선택·트래픽 지표 등)면 빈 문자열.
+    end: 그 부분이 보여주는 마지막 날짜(unit을 주면 기간 라벨로 보고 그 기간의 끝으로 바꿈). 11/19 전에 끝나면 표시하지 않는다.
+    제목을 찍는 st.markdown에 unsafe_allow_html=True가 필요하다."""
+    if end is not None:
+        end = raw_cutoff_date(end, unit) if unit else pd.Timestamp(end)
+        reflected = reflected and end >= EP_AD_APP_START
+    return AD_APP_BADGE if (_ad_on and reflected) else ""
+
 
 # --- 사이드바 맨 아래: 데이터셋별 반영 현황(며칠까지) ---
 def _last(df, col="날짜"):
@@ -1048,11 +1067,12 @@ components.html(
 
 # 집계 기준 변경 안내 — 모든 화면 맨 위 공통 (DATA_BASIS_NOTES에 항목 추가)
 render_data_basis_notes(df_traffic["날짜"].max() if not df_traffic.empty else None,
-                        ad_app_on=bool(side["ep_ad_app"]), ad_app_last=_ad_app_last)
+                        ad_app_on=_ad_on, ad_app_last=_ad_app_last)
 
 if side["page"].startswith("0."):
     render_home(
         df_ep, df_traffic, df_category, df_product, df_total_daily, df_coupon_daily, df_lux, df_chall, COL_DATE,
+        quality_frames=_raw_frames, ad_badge=_ad_tag(),
     )
 
 
@@ -1066,7 +1086,7 @@ if side["page"].startswith("1."):
     # 상단: EP 실적 (트래픽/거래액/구매객수/CR/객단가)
     # ============================================================
     st.markdown("---")
-    st.markdown("### 📈 EP 실적")
+    st.markdown("### 📈 EP 실적" + _ad_tag(segment != "비회원", selected_period_date, unit), unsafe_allow_html=True)
 
     # 세그먼트 필터는 상단 고정 영역에서 이미 선택됨 (segment 변수 재사용)
 
@@ -1269,7 +1289,7 @@ if side["page"].startswith("1."):
         # 세그먼트 간 비교가 한눈에 되므로, segment 하나만 반영하는 _kpi_computed 대신
         # 세그먼트별로 직접 다시 필터링해서 계산한다 (compute_official_total이 KPI 카드와
         # 동일한 리샘플·부분기간 보정 로직이라 숫자는 항상 일치함).
-        st.markdown("**전환 퍼널**")
+        st.markdown("**전환 퍼널**" + _ad_tag(True, selected_period_date, unit), unsafe_allow_html=True)
         st.caption(f"{bpu} · {period_label} 기준 · 세그먼트별 트래픽 → 구매 전환")
         _funnel_segments = []
         for _fseg in ["전체", "회원", "신규"]:
@@ -1314,7 +1334,8 @@ if side["page"].startswith("1."):
             _p1_official_total = compute_official_total(_p1_official_df, unit, selected_period_date)
 
             render_revenue_ranking(
-                _p1_share_df, "카테고리", unit, selected_period_date, "카테고리별 거래액", f"{bpu} · {segment} 기준",
+                _p1_share_df, "카테고리", unit, selected_period_date, "카테고리별 거래액",
+                f"{bpu} · {segment} 기준" + _ad_tag(segment != "비회원", selected_period_date, unit),
                 donut=True, official_total=_p1_official_total,
                 ai_key="p1_cat_share",
                 ai_context=f"실적요약 카테고리별 거래액 · {bpu} · {segment} · {unit} · 기준 {period_label}",
@@ -1323,7 +1344,7 @@ if side["page"].startswith("1."):
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
         # 지표 추이 차트 (트래픽 지표)
-        st.markdown("**EP 실적 추이**")
+        st.markdown("**EP 실적 추이**" + _ad_tag(segment != "비회원" and st.session_state.get("tr_metric", "거래액") != "트래픽"), unsafe_allow_html=True)
         tr_metric_options = ["트래픽", "거래액", "구매객수", "CR", "객단가"]
         tr_metric = st.radio(
             "지표 선택", tr_metric_options, index=tr_metric_options.index("거래액"), key="tr_metric",
@@ -1500,6 +1521,7 @@ if side["page"].startswith("1."):
         _lp_note = "비상품랜딩 포함" if bpu == "Total" else "비상품랜딩 제외"
         st.markdown(
             f"**EP 실적 요약 표**  ·  <span style='color:#6b7280;font-size:0.85rem'>{bpu}</span>"
+            f"{_ad_tag(segment != '비회원', selected_period_date, unit)}"
             f"  <span style='background:#eef2ff;color:#3730a3;font-size:0.76rem;padding:1px 8px;border-radius:10px;"
             f"margin-left:4px;'>트래픽 {_lp_note}</span>",
             unsafe_allow_html=True,
@@ -1619,7 +1641,7 @@ if side["page"].startswith("1."):
     # --- 쿠폰 비용 요약 (최신월 기준, 상세는 5.쿠폰 비용 분석 페이지) ---
     if not df_coupon.empty:
         st.markdown("---")
-        st.markdown("### 🎟️ 쿠폰 비용 요약", unsafe_allow_html=True)
+        st.markdown("### 🎟️ 쿠폰 비용 요약" + _ad_tag(True, selected_period_date, unit), unsafe_allow_html=True)
         # 위쪽 '기준 일자/시점'과 '매체 필터'를 따른다: 기준 시점이 속한 달의 1일 ~ 기준 시점(그 기간의 끝)까지 누계.
         # (예전엔 매체·기준일과 무관하게 항상 '최신월 Total'만 보여줬음)
         _cs_cut = pd.Timestamp(raw_cutoff_date(selected_period_date, unit)) if selected_period_date is not None else df_coupon_daily["날짜"].max()
@@ -1667,7 +1689,7 @@ if side["page"].startswith("1."):
             st.caption(f"{bpu} · 기준 시점이 속한 달 기준이에요. 👉 매체별·쿠폰유형별 상세, 쿠폰명 랭킹은 사이드바 '5. 쿠폰 비용 분석' 페이지에서 볼 수 있어요.")
 
     st.markdown("---")
-    st.markdown("### 🏢 사업부별 실적 비교", unsafe_allow_html=True)
+    st.markdown("### 🏢 사업부별 실적 비교" + _ad_tag(True, selected_period_date, unit), unsafe_allow_html=True)
     _bpu_cfg = UNIT_CONFIG[unit]
     st.markdown(
         f"<div class='chart-caption'>Total / e-영업1~4 / 자사 / 입점 · "
@@ -1680,7 +1702,7 @@ if side["page"].startswith("1."):
     # --- 카테고리 Top 변동 (카테고리 원본 기준 · 전 BPU + 정상/이월/입점, 전년 비교) ---
     if not df_category.empty:
         st.markdown("---")
-        st.markdown("### 🗂️ 카테고리 Top 변동", unsafe_allow_html=True)
+        st.markdown("### 🗂️ 카테고리 Top 변동" + _ad_tag(True, selected_period_date, unit), unsafe_allow_html=True)
         _tv_last = df_category["날짜"].max()
         _tv_seg = segment if segment in ("전체", "회원", "신규") else "전체"
         _tv_cur, _tv_prev, _tv_partial = summary_compare_ranges(
@@ -1894,7 +1916,7 @@ if side["page"].startswith("2."):
     # 카테고리별 실적 (카테고리 → 브랜드 드릴다운, 전년비교 가능)
     # ============================================================
     st.markdown("---")
-    st.markdown("### 🗂️ 카테고리별 실적")
+    st.markdown("### 🗂️ 카테고리별 실적" + _ad_tag(cat_segment != "비회원" and selected_brand == "전체", selected_period_date, unit), unsafe_allow_html=True)
 
     if df_category.empty:
         st.info("카테고리 데이터가 없습니다. 사이드바에서 ep_category.csv를 업로드해주세요.")
@@ -2122,7 +2144,7 @@ if side["page"].startswith("2."):
             # 한 번에 계산해서 나란히 보여준다. cat_bpu_df_all_seg는 세그먼트 필터를
             # 적용하기 '전' 원본(위에서 이미 매체+핏플랍 필터까지만 적용해서 보관해둔
             # 것)이라, 여기서 카테고리/브랜드 범위만 더 좁혀서 세그먼트별로 다시 뽑는다.
-            st.markdown("**전환 퍼널**")
+            st.markdown("**전환 퍼널**" + _ad_tag(selected_brand == "전체", selected_period_date, unit), unsafe_allow_html=True)
             st.caption(f"{bpu} · {selected_cat}/{brand_label(selected_brand)} · {period_label} 기준 · 세그먼트별 트래픽 → 구매 전환")
             _cat_funnel_segments = []
             for _fseg in ["전체", "회원", "신규"]:
@@ -2178,7 +2200,7 @@ if side["page"].startswith("2."):
             st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
             # --- 추이 차트 (전년 비교선 포함) ---
-            st.markdown("**카테고리 실적 추이**")
+            st.markdown("**카테고리 실적 추이**" + _ad_tag(cat_segment != "비회원" and selected_brand == "전체" and st.session_state.get("cat_metric", "거래액") != "트래픽"), unsafe_allow_html=True)
             cat_metric = st.radio(
                 "지표", ["트래픽", "거래액", "구매객수", "CR", "객단가"],
                 index=1, key="cat_metric", horizontal=True, label_visibility="collapsed",
@@ -2331,7 +2353,8 @@ if side["page"].startswith("2."):
 
             # --- 카테고리 실적 요약 표 (EP실적/EP채널과 동일 스타일·기준) ---
             st.markdown(
-                f"**카테고리 실적 요약 표**  ·  <span style='color:#6b7280;font-size:0.85rem'>{bpu} · {selected_cat} / {brand_label(selected_brand)}</span>",
+                f"**카테고리 실적 요약 표**  ·  <span style='color:#6b7280;font-size:0.85rem'>{bpu} · {selected_cat} / {brand_label(selected_brand)}</span>"
+                + _ad_tag(cat_segment != "비회원" and selected_brand == "전체", selected_period_date, unit),
                 unsafe_allow_html=True,
             )
             cat_summary_rows = []
@@ -2370,7 +2393,8 @@ if side["page"].startswith("2."):
             _official_all_df = _official_all_df.groupby("날짜", as_index=False)["거래액"].sum()
         _official_cat_total = compute_official_total(_official_all_df, unit, selected_period_date)
 
-        render_revenue_ranking(_share_df, "카테고리", unit, selected_period_date, "카테고리별 거래액 비중", f"{bpu} 기준",
+        render_revenue_ranking(_share_df, "카테고리", unit, selected_period_date, "카테고리별 거래액 비중",
+                               f"{bpu} 기준" + _ad_tag(cat_segment != "비회원", selected_period_date, unit),
                                donut=True, official_total=_official_cat_total, donut_top_n=None,
                                ai_key="cat_share", ai_context=f"카테고리별 거래액 비중 · {bpu} · {cat_segment} · {unit} · 기준 {period_label}" + (" · 핏플랍제외" if _ff_exclude else ""))
 
@@ -2393,6 +2417,10 @@ if side["page"].startswith("2."):
 
         # 진짜 전체값(선택한 카테고리 범위 기준, 브랜드=전체) — 브랜드 합산이 아니라 이걸로 중앙에 표시
         _official_brand_scope_df = cat_bpu_df[(cat_bpu_df["카테고리"] == selected_cat) & (cat_bpu_df["브랜드"] == "전체")]
+        if "쇼검APP" in _official_brand_scope_df.columns:
+            # 브랜드별 값은 쇼검 APP 합산 전 원본이라, 가운데 합계도 합산 전으로 맞춘다
+            _official_brand_scope_df = _official_brand_scope_df.assign(
+                거래액=_official_brand_scope_df["거래액"] - _official_brand_scope_df["쇼검APP"].fillna(0))
         if bpu == "Total" or bpu in BPU_GROUPS:
             _official_brand_scope_df = _official_brand_scope_df.groupby("날짜", as_index=False)["거래액"].sum()
         _official_brand_total = compute_official_total(_official_brand_scope_df, unit, selected_period_date)
@@ -2502,7 +2530,7 @@ if side["page"].startswith("2."):
         # 카테고리 선택 필터와 무관하게 전체 카테고리를 대상으로 함 (개요용 표라서).
         # _cat_summary_rows는 위(cat_bpu_df 확정 직후)에서 이미 계산해둔 걸 그대로 씀
         # (인사이트 카드 자동요약에서도 같은 값을 써서 숫자가 어긋나지 않게 하기 위함).
-        st.markdown("**카테고리별 요약**", unsafe_allow_html=True)
+        st.markdown("**카테고리별 요약**" + _ad_tag(cat_segment != "비회원" and (st.session_state.get("cat_summary_view_mode", "단일 매체") == "단일 매체" or st.session_state.get("cat_summary_group_metric", "거래액") != "트래픽"), selected_period_date, unit), unsafe_allow_html=True)
         _cat_view_col1, _cat_view_col2 = st.columns([2, 3])
         with _cat_view_col1:
             _cat_view_mode = st.radio(
@@ -2640,6 +2668,8 @@ if side["page"].startswith("2."):
         st.markdown("---")
         st.markdown(
             f"#### 📆 월별 실적 비교 (26년 vs 25년 · {bpu} · {selected_cat}/{brand_label(selected_brand)} · {cat_segment})"
+            + _ad_tag(cat_segment != "비회원" and selected_brand == "전체"),
+            unsafe_allow_html=True,
         )
         if cat_combo.empty:
             st.info("선택한 조합에 데이터가 없습니다.")
@@ -2656,7 +2686,7 @@ if side["page"].startswith("2."):
         # --- 카테고리 비교 (여러 카테고리의 실적 흐름을 한 차트에 겹쳐서) — 페이지
         # 제일 하단에 배치. 위 단일 카테고리 필터(selected_cat)와는 별개의 멀티셀렉트라서,
         # 페이지 나머지 필터·표는 안 건드리고 이 차트만 여러 카테고리를 동시에 보여준다. ---
-        st.markdown("**카테고리 비교**")
+        st.markdown("**카테고리 비교**" + _ad_tag(cat_segment != "비회원" and st.session_state.get("cat_compare_metric", "거래액") != "트래픽"), unsafe_allow_html=True)
         cat_compare_metric = st.radio(
             "지표", ["트래픽", "거래액", "구매객수", "CR", "객단가"],
             index=1, key="cat_compare_metric", horizontal=True, label_visibility="collapsed",
@@ -3101,7 +3131,8 @@ if side["page"].startswith("4."):
 
         _tc1, _tc2 = st.columns([4, 1])
         with _tc1:
-            st.markdown(f"**누적 데이터**  ·  <span style='color:#6b7280;font-size:0.85rem'>{len(all_dates)}개 기간</span>", unsafe_allow_html=True)
+            st.markdown(f"**누적 데이터**  ·  <span style='color:#6b7280;font-size:0.85rem'>{len(all_dates)}개 기간</span>"
+                        + _ad_tag(cum_segment != "비회원"), unsafe_allow_html=True)
         with _tc2:
             _fname = f"누적데이터_{bpu}_{cum_unit}_{cum_start}_{cum_end}.xlsx".replace(" ", "")
             render_excel_download(pd.DataFrame(export_rows), _fname)
@@ -3218,7 +3249,8 @@ if side["page"].startswith("5."):
 
                 _tc3, _tc4 = st.columns([4, 1])
                 with _tc3:
-                    st.markdown(f"**카테고리 누적 데이터**  ·  <span style='color:#6b7280;font-size:0.85rem'>{len(all_cat_dates)}개 기간</span>", unsafe_allow_html=True)
+                    st.markdown(f"**카테고리 누적 데이터**  ·  <span style='color:#6b7280;font-size:0.85rem'>{len(all_cat_dates)}개 기간</span>"
+                                + _ad_tag(cum_segment != "비회원" and selected_brand == "전체"), unsafe_allow_html=True)
                 with _tc4:
                     _fname2 = f"카테고리누적데이터_{bpu}_{selected_cat}_{brand_label(selected_brand)}_{cum_unit}.xlsx".replace(" ", "")
                     render_excel_download(pd.DataFrame(export_rows2), _fname2)
@@ -3358,7 +3390,8 @@ if side["page"].startswith("9."):
 
                 _yoy_note = "" if _has_yoy else " · <span style='color:#9ca3af'>일별/주별 전년비교는 아직 지원 예정 기능이에요</span>"
                 st.markdown(
-                    f"<div class='chart-caption'>{coupon_bpu} · {coupon_type_sel} · {coupon_unit} · 기준: {_period_fmt(_latest)}{_yoy_note}</div>",
+                    f"<div class='chart-caption'>{coupon_bpu} · {coupon_type_sel} · {coupon_unit} · 기준: {_period_fmt(_latest)}{_yoy_note}"
+                    f"{_ad_tag(True, _latest, coupon_unit)}</div>",
                     unsafe_allow_html=True,
                 )
                 kc1, kc2, kc3 = st.columns(3)
@@ -3411,7 +3444,7 @@ if side["page"].startswith("9."):
 
                 # 쿠폰 유형별 비용률 (합산 선택시)
                 if coupon_type_sel == "합산":
-                    st.markdown("**쿠폰 유형별 비용률 (같은 매체·기간 기준)**")
+                    st.markdown("**쿠폰 유형별 비용률 (같은 매체·기간 기준)**" + _ad_tag(True, _latest, coupon_unit), unsafe_allow_html=True)
                     _type_rows = []
                     for _t in ["플러스", "일반"]:
                         if coupon_unit == "월별":
@@ -3454,7 +3487,7 @@ if side["page"].startswith("9."):
                 # 일별 조회일 땐 점이 너무 많아지므로, 그래프 전용 기간(줌) 컨트롤을
                 # 추가로 둔다 (기본 최근 30일 + "최근으로" 리셋 버튼).
                 # ============================================================
-                st.markdown(f"**{coupon_unit} 쿠폰할인 · 비용률 추이**")
+                st.markdown(f"**{coupon_unit} 쿠폰할인 · 비용률 추이**" + _ad_tag(), unsafe_allow_html=True)
 
                 # 쿠폰 그래프에서는 24년 이력은 제외한다(원본엔 있어도 전년비 계산용일 뿐) — 25년 이후만 표시.
                 _CP_CHART_MIN = pd.Timestamp("2025-01-01")
@@ -3611,7 +3644,7 @@ if side["page"].startswith("9."):
                 # 전년비 비교표는 월별 조회에서만 (일/주별 전년비교는 아직 미구현)
                 # 선택한 기간(_combined) 범위만 표에 나오되, 전년 값 조회는 _combined_full에서 한다.
                 if _has_yoy:
-                    st.markdown("**월별 전년비 비교**")
+                    st.markdown("**월별 전년비 비교**" + _ad_tag(), unsafe_allow_html=True)
                     _yoy_rows = []
                     for _m in sorted(_combined.index, reverse=True):
                         _py = _m - pd.DateOffset(years=1)
@@ -3688,7 +3721,8 @@ if side["page"].startswith("9."):
         st.markdown(
             f"**구분별 비용 현황**  ·  <span style='color:#6b7280;font-size:0.85rem'>"
             f"{_cost_ytd_start.strftime('%Y-%m-%d')} ~ {_cost_abs_last.strftime('%Y-%m-%d')} "
-            f"({coupon_unit} 기준시점, 실적/예상 아님)</span>",
+            f"({coupon_unit} 기준시점, 실적/예상 아님)</span>"
+            f"{_ad_tag(True, _cost_abs_last)}",
             unsafe_allow_html=True,
         )
         _cost_rows = []
@@ -3933,7 +3967,7 @@ if side["page"].startswith("11."):
 
             _pc1, _pc2, _pc3 = st.columns(3)
             with _pc1:
-                st.markdown("**BPU별**")
+                st.markdown("**BPU별**" + _ad_tag(True, _wk_ref, _wk_unit), unsafe_allow_html=True)
                 # 화면 미리보기용으로만 CR(구매전환율) 행을 "4.8%"같은 보기 좋은 문자열로
                 # 바꾼다 — 엑셀 파일 쪽은 진짜 퍼센트 셀서식을 쓰니 그대로(소수) 둬야
                 # 정상 작동하고, 여기 화면 표시본만 따로 포맷한다.
@@ -3955,14 +3989,14 @@ if side["page"].startswith("11."):
                     "카테고리별 지표", _cat_metric_options, index=0,
                     key="wk_cat_preview_metric_1", label_visibility="collapsed",
                 )
-                st.markdown(f"**카테고리별 ({_pc2_metric})**")
+                st.markdown(f"**카테고리별 ({_pc2_metric})**" + _ad_tag(_pc2_metric != "트래픽", _wk_ref, _wk_unit), unsafe_allow_html=True)
                 st.markdown(_render_cat_preview(_pc2_metric), unsafe_allow_html=True)
             with _pc3:
                 _pc3_metric = st.selectbox(
                     "카테고리별 지표", _cat_metric_options, index=1,
                     key="wk_cat_preview_metric_2", label_visibility="collapsed",
                 )
-                st.markdown(f"**카테고리별 ({_pc3_metric})**")
+                st.markdown(f"**카테고리별 ({_pc3_metric})**" + _ad_tag(_pc3_metric != "트래픽", _wk_ref, _wk_unit), unsafe_allow_html=True)
                 st.markdown(_render_cat_preview(_pc3_metric), unsafe_allow_html=True)
         except Exception as _e:
             st.error(f"요약 엑셀 생성 중 문제가 발생했어요: {_e}")
@@ -3972,7 +4006,7 @@ if side["page"].startswith("11."):
         st.markdown("<div class='wk-anchor' id='wk-sec-monitor'></div>", unsafe_allow_html=True)
         st.markdown("---")
         _mon_l, _mon_r = st.columns([3, 2], vertical_alignment="center")
-        _mon_l.markdown("**🎯 주간 모니터링 지표** (최근 5주 · 위 세그먼트 선택과 무관)")
+        _mon_l.markdown("**🎯 주간 모니터링 지표** (최근 5주 · 위 세그먼트 선택과 무관)" + _ad_tag(), unsafe_allow_html=True)
         _mon = compute_weekly_monitor(df_traffic, df_ep, df_chall, last_date=df_traffic["날짜"].max())
         if _mon["rows"]:
             with _mon_r:
@@ -3995,7 +4029,7 @@ if side["page"].startswith("11."):
         st.markdown("<div class='wk-anchor' id='wk-sec-w5'></div>", unsafe_allow_html=True)
         st.markdown("---")
         _wk_h2_l, _wk_h2_r = st.columns([3, 2], vertical_alignment="center")
-        _wk_h2_l.markdown(f"**최근 5주 일평균** ({_wk_seg})")
+        _wk_h2_l.markdown(f"**최근 5주 일평균** ({_wk_seg})" + _ad_tag(), unsafe_allow_html=True)
         _wk_dl_w5_ph = _wk_h2_r.empty()
         _wk4_abs_last = df_traffic["날짜"].max()
         _wk4_ref_monday = _wk4_abs_last - pd.Timedelta(days=_wk4_abs_last.weekday())
@@ -4335,7 +4369,7 @@ if side["page"].startswith("11."):
                     )
 
                     if _m_label == _wk4_cat_sel_metric and _bpu_label == _wk4_cat_sel_bpu:
-                        st.markdown(f"**{_bpu_label} {_m_label}**")
+                        st.markdown(f"**{_bpu_label} {_m_label}**" + _ad_tag("트래픽" not in _m_label and "UV" not in _m_label), unsafe_allow_html=True)
                         _total_row_html = ""
                         if _total_match:
                             _total_row_html = (
@@ -4468,7 +4502,7 @@ if side["page"].startswith("11."):
         st.markdown("<div class='wk-anchor' id='wk-sec-daily'></div>", unsafe_allow_html=True)
         st.markdown("---")
         _wk_h4_l, _wk_h4_r = st.columns([3, 2], vertical_alignment="center")
-        _wk_h4_l.markdown("#### 📆 일자별 비교 (최근 2일)")
+        _wk_h4_l.markdown("#### 📆 일자별 비교 (최근 2일)" + _ad_tag(), unsafe_allow_html=True)
         _wk_dl_daily_ph = _wk_h4_r.empty()
         if df_traffic.empty:
             st.info("EP실적 데이터가 없어요.")
@@ -4511,7 +4545,7 @@ if side["page"].startswith("11."):
                 )
                 _dcc_l, _dcc_r = st.columns(2)
                 with _dcc_l:
-                    st.markdown("**거래액 (백만)**")
+                    st.markdown("**거래액 (백만)**" + _ad_tag(), unsafe_allow_html=True)
                     st.markdown(render_daily_category_compare_html(_dcc, "거래액"), unsafe_allow_html=True)
                 with _dcc_r:
                     st.markdown("**트래픽**")
@@ -4523,7 +4557,7 @@ if side["page"].startswith("11."):
         st.markdown("<div class='wk-anchor' id='wk-sec-monthly'></div>", unsafe_allow_html=True)
         st.markdown("---")
         _wk_h6_l, _wk_h6_r = st.columns([3, 2], vertical_alignment="center")
-        _wk_h6_l.markdown(f"#### 📈 월별 실적 추이 (전체 vs EP){'' if _wk_seg == '전체' else f' · {_wk_seg}'}")
+        _wk_h6_l.markdown(f"#### 📈 월별 실적 추이 (전체 vs EP){'' if _wk_seg == '전체' else f' · {_wk_seg}'}" + _ad_tag(), unsafe_allow_html=True)
         _wk_dl_monthly_ph = _wk_h6_r.empty()
         # 페이지 위 세그먼트(전체/신규)를 따른다. 신규는 전체실적 원본의 신규 블록(ep_total_daily_seg.csv)
         # = '전사 신규 vs EP 신규'. 채널 보충(전체채널별실적)은 회원구분이 없어서 전체일 때만 쓴다.
@@ -4721,7 +4755,7 @@ def _render_weekly_segment_page(page_title, traffic_segment):
         '전체'는 규모가 훨씬 커서 같이 묶으면 나머지가 다 눌려 보이므로 독자적인 y축을 쓰고,
         '자사 정상/자사 이월/입점' 3개는 서로 규모가 비슷해서 공통 y축을 공유해 흐름을
         비교할 수 있게 한다."""
-        st.markdown(f"#### {section_title}")
+        st.markdown(f"#### {section_title}" + _ad_tag(metric != "트래픽"), unsafe_allow_html=True)
         _base = df_traffic[df_traffic["회원구분"] == segment_value]
         _base_ff = None
         if show_ff and _tr_ff_adj is not None:
@@ -4869,7 +4903,7 @@ if side["page"].startswith("3."):
         # unit은 위 스티키 헤더에서 이미 사이드바 전역값 그대로 쓰고 있어서 별도 지정 불필요
 
         # ── 섹션 1: 핵심 지표 (전체 BPU) ──
-        st.markdown(f"#### 📊 핵심 지표 ({_sum_segment})")
+        st.markdown(f"#### 📊 핵심 지표 ({_sum_segment})" + _ad_tag(True, _sum_ref, unit), unsafe_allow_html=True)
         # 위 '세그먼트' 선택(전체/회원/신규)을 핵심 지표·BPU 표·인사이트에도 반영한다.
         # compute_bpu_comparison_rows는 회원구분='전체' 행만 보므로, 선택한 세그먼트 행만 추려서
         # '전체'로 재라벨링해 넘긴다(회원/신규 실적 주차별 페이지와 같은 방식).
@@ -4904,7 +4938,7 @@ if side["page"].startswith("3."):
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
         # ── 섹션 2: BPU별 요약 실적 (전체 지표 x 전체 BPU 표, HTML 테이블로 증감률 색상 적용) ──
-        st.markdown(f"#### 🏢 사업부(BPU)별 요약 실적 ({_sum_segment})")
+        st.markdown(f"#### 🏢 사업부(BPU)별 요약 실적 ({_sum_segment})" + _ad_tag(True, _sum_ref, unit), unsafe_allow_html=True)
         _sum_bpu_order = ["Total", "e-영업1", "e-영업2", "e-영업3", "e-영업4", "자사", "입점"]
         _sum_bpu_display = {"Total": "전체"}
         _sum_header_html = "<th>지표</th>" + "".join(
@@ -4939,7 +4973,7 @@ if side["page"].startswith("3."):
         st.markdown("---")
 
         # ── 섹션 2b: 정상·이월·입점 증감 요인 분해 (유입 x 전환율 x 객단가) — 전체 / 신규 나란히 ──
-        st.markdown("#### 🔍 정상·이월·입점 증감 요인 (유입 × 전환율 × 객단가)")
+        st.markdown("#### 🔍 정상·이월·입점 증감 요인 (유입 × 전환율 × 객단가)" + _ad_tag(True, _sum_ref, unit), unsafe_allow_html=True)
         st.caption(
             f"거래액 전년비({_sum_cfg['yoy_label']})를 유입(UV)·전환율(CR)·객단가 기여(%p)로 나눴어요(로그 분해, 세 막대 합 = 거래액 전년비 ◆). "
             "정상 = e-영업1, 이월 = e-영업2, 입점 = e-영업3+4. 위 기준시점을 따르고, 왼쪽은 전체 고객, 오른쪽은 신규 고객이에요."
@@ -5016,7 +5050,7 @@ if side["page"].startswith("3."):
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
         # ── 섹션 3: 카테고리 하이라이트 (거래액 전년비 최대상승/하락, BPU별로 구분) ──
-        st.markdown(f"#### 📈 카테고리 하이라이트 (거래액 전년비, BPU별 · {_sum_segment})")
+        st.markdown(f"#### 📈 카테고리 하이라이트 (거래액 전년비, BPU별 · {_sum_segment})" + _ad_tag(True, _sum_ref, unit), unsafe_allow_html=True)
         _sum_category_movers = []
         if df_category.empty:
             st.info("카테고리 데이터가 없습니다.")
@@ -5093,7 +5127,7 @@ if side["page"].startswith("3."):
 
         # ── 섹션 4: 월별 실적 비교 (26년 | 전년비 | 25년) — Total/정상/이월/입점 구분별로
         # 각각 표를 만든다(render_monthly_comparison_table 재사용, 2번 페이지와 공통). ──
-        st.markdown(f"#### 📆 월별 실적 비교 (26년 vs 25년 · {_sum_segment})")
+        st.markdown(f"#### 📆 월별 실적 비교 (26년 vs 25년 · {_sum_segment})" + _ad_tag(), unsafe_allow_html=True)
         if df_traffic.empty:
             st.info("데이터가 없습니다.")
         else:
@@ -5111,7 +5145,7 @@ if side["page"].startswith("3."):
         st.markdown("---")
 
         # ── 섹션 5: 쿠폰 비용 스냅샷 ──
-        st.markdown("#### 🎟️ 쿠폰 비용 (이번 달)")
+        st.markdown("#### 🎟️ 쿠폰 비용 (이번 달)" + _ad_tag(True, _sum_ref, unit), unsafe_allow_html=True)
         if df_coupon_daily.empty:
             st.info("쿠폰 데이터가 없습니다.")
         else:
@@ -5218,7 +5252,7 @@ if side["page"].startswith("10."):
 
                 _rate_actual = _fc_actual / _fc_target * 100
                 _rate_fc = _fc_forecast_total / _fc_target * 100
-                st.markdown(f"#### 🎯 {forecast_year}년 EP 거래액 목표 달성률")
+                st.markdown(f"#### 🎯 {forecast_year}년 EP 거래액 목표 달성률" + _ad_tag(forecast_year >= EP_AD_APP_START.year), unsafe_allow_html=True)
                 _kc = st.columns(4)
                 _kpis = [
                     ("연간 목표", _eok(_fc_target), f"{_fc_target:,.0f}원"),
@@ -5368,7 +5402,7 @@ if side["page"].startswith("10."):
                 _show_yoy(yoy_dow)
 
         for _label, _num_col, _den_col, _is_ratio, _is_pct in _fc_metric_defs:
-            st.markdown(f"#### {_label}")
+            st.markdown(f"#### {_label}" + _ad_tag(_num_col != "트래픽" and forecast_year >= EP_AD_APP_START.year), unsafe_allow_html=True)
             _tbl = build_forecast_table(
                 df_traffic, _label, _num_col, _den_col, forecast_year,
                 is_ratio=_is_ratio, ratio_scale=100 if _is_pct else 1.0,
@@ -5382,7 +5416,7 @@ if side["page"].startswith("10."):
         # --- 전년비 (마감예상 달 vs 작년 같은 달 실제값) ---
         if _fc_is_partial_month:
             st.markdown("---")
-            st.markdown(f"#### 📊 {_fc_cur_month_num}월 마감예상 vs 작년 {_fc_cur_month_num}월")
+            st.markdown(f"#### 📊 {_fc_cur_month_num}월 마감예상 vs 작년 {_fc_cur_month_num}월" + _ad_tag(forecast_year >= EP_AD_APP_START.year), unsafe_allow_html=True)
             _fc_yoy_rows = []
             for _label, _num_col, _den_col, _is_ratio, _is_pct in _fc_metric_defs:
                 _cur_tbl = build_forecast_table(
@@ -5449,7 +5483,7 @@ if side["page"].startswith("10."):
             # 비용률 = 비용(쿠폰할인) ÷ 거래액 — 분자(쿠폰)와 분모(거래액)가 서로 다른
             # 데이터소스(df_coupon_daily / df_traffic)라 build_forecast_table 하나로는 못
             # 만들고, 각각 예상한 뒤 행 단위로 나눠서 직접 합친다(단순 평균 아님 원칙 유지).
-            st.markdown("#### 비용률")
+            st.markdown("#### 비용률" + _ad_tag(forecast_year >= EP_AD_APP_START.year), unsafe_allow_html=True)
             _rate_rows = []
             for _row_name, _bpu_list in FORECAST_BPU_ROWS.items():
                 _cost_nums, _ = compute_monthly_forecast_series(df_coupon_daily, "쿠폰할인", None, forecast_year, _bpu_list)
@@ -5696,11 +5730,11 @@ if side["page"].startswith("12."):
 
             try:
                 _result = compute_event_comparison(df_traffic, df_category, df_coupon_daily, range_a, range_b, mode=_cmp_mode)
-                render_event_comparison_summary(_result, label_a=_label_a, label_b=_label_b)
+                render_event_comparison_summary(_result, label_a=_label_a, label_b=_label_b, ad_badge=_ad_tag(True, range_b_input[1]))
 
                 # --- 일자별 추이: 이번 행사 날짜별 값 vs 위 '비교 기준'에 맞춘 비교 행사의 대응 날짜 값 ---
                 st.markdown("---")
-                st.markdown("#### 📈 일자별 추이 (이번 행사 vs 비교 행사)")
+                st.markdown("#### 📈 일자별 추이 (이번 행사 vs 비교 행사)" + _ad_tag(st.session_state.get("event_trend_metric", "거래액") != "트래픽", range_b_input[1]), unsafe_allow_html=True)
                 _et_c1, _et_c2, _et_c3 = st.columns([3, 1, 1])
                 with _et_c1:
                     _et_metric = st.radio(
@@ -5766,7 +5800,7 @@ if side["page"].startswith("12."):
                 # --- 행사 상세 실적 (전년동요일): 올해 행사 기간 vs 364일 전 같은 요일 구간 ---
                 st.markdown("---")
                 _ev_name = _sel_b_label.split(" · ")[1].split(" (")[0] if (_sel_b_label and " · " in _sel_b_label) else "행사"
-                st.markdown(f"#### 📑 {_ev_name} 상세 실적 (전년 행사기간 기준)")
+                st.markdown(f"#### 📑 {_ev_name} 상세 실적 (전년 행사기간 기준)" + _ad_tag(True, range_b_input[1]), unsafe_allow_html=True)
                 _ev_agg_label = st.radio(
                     "집계 방식", ["기간 합계", "일평균"], horizontal=True, key="event_detail_agg",
                     label_visibility="collapsed",
@@ -5808,7 +5842,7 @@ if side["page"].startswith("12."):
                     render_event_detail_html(_ev_detail, _ev_title, _ev_ya, _ev_yb)
 
                     if _ev_cat is not None and _ev_cat["n"]:
-                        st.markdown(f"##### 📋 {_ev_name} 카테고리별 상세 (정상 / 이월 / 입점)")
+                        st.markdown(f"##### 📋 {_ev_name} 카테고리별 상세 (정상 / 이월 / 입점)" + _ad_tag(True, range_b_input[1]), unsafe_allow_html=True)
                         st.caption(
                             "소계 행(전체 / 3BPU / 4BPU)은 위 BPU 표와 같은 전체 실적(EP실적) 기준이고, "
                             "카테고리 행은 카테고리 원본이라 여러 카테고리에 걸친 구매가 중복 집계돼 합계가 소계보다 클 수 있어요 · "
@@ -5829,7 +5863,7 @@ if side["page"].startswith("12."):
 
                 st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
                 with st.expander("📋 상세 표 보기 (BPU별 전체 지표 · 카테고리별 전체 목록)", expanded=False):
-                    render_event_comparison_tables(_result, label_a=_label_a, label_b=_label_b)
+                    render_event_comparison_tables(_result, label_a=_label_a, label_b=_label_b, ad_badge=_ad_tag(True, range_b_input[1]))
 
                 _xlsx = build_event_comparison_excel(_result, label_a=_label_a, label_b=_label_b)
                 st.download_button(
@@ -5925,12 +5959,18 @@ if side["page"].startswith("13."):
             # 핵심 두 가지: ① 전체가 느는가 ② 순금+실버 빼고도 느는가
             _kc1, _kc2 = st.columns(2)
             with _kc1:
-                st.markdown(_lux_card("① 전체 (순금+실버 포함)", _d_all, _n_all), unsafe_allow_html=True)
+                st.markdown(_lux_card("① 전체 (순금+실버 포함)" + _ad_tag(True, _rc[1]), _d_all, _n_all), unsafe_allow_html=True)
             with _kc2:
                 st.markdown(_lux_card("② 순금+실버 제외", _d_ex, _n_ex), unsafe_allow_html=True)
 
+            if _ad_on:
+                st.caption(
+                    "쇼검 APP 원본에는 순금+실버 구분이 없어서 전체 (순금+실버 포함)에만 합산돼요. "
+                    "순금+실버 제외·순금+실버만은 원본 그대로예요. 합산한 금액은 광고에서 EP로 옮긴 거라 명품 합계는 같아요."
+                )
+
             # 채널별 비교표 (선택한 구분)
-            st.markdown(f"#### 채널별 비교 · {_lux_tag} · {_lux_agg}")
+            st.markdown(f"#### 채널별 비교 · {_lux_tag} · {_lux_agg}" + _ad_tag(_lux_view.startswith("전체"), _rc[1]), unsafe_allow_html=True)
             _ch_rows = compute_luxury_channel_compare(_d_sel, _rc, _rp, _lux_pd, den=_n_sel)
             _hdr = "".join(f"<th style='text-align:right;'>{h}</th>" for h in ["올해", "전년", "증감", "전년비", "올해 비중", "전년 비중"])
 
@@ -5963,7 +6003,7 @@ if side["page"].startswith("13."):
             )
 
             # 기간별 채널 거래액 (일자별/주차별/월별, 누적·일평균, 정렬) — 누적 데이터 화면과 같은 방식
-            st.markdown(f"#### 기간별 채널 {_lux_metric} · {_lux_tag} · {_lux_agg}")
+            st.markdown(f"#### 기간별 채널 {_lux_metric} · {_lux_tag} · {_lux_agg}" + _ad_tag(_lux_view.startswith("전체"), _rc[1]), unsafe_allow_html=True)
             _rule = {"일자별": "D", "주차별": "W-SUN", "월별": "ME"}[_lux_unit]
             def _lux_period(num, den, rule):
                 """기간별(rule=None이면 전체 기간 한 줄) 집계. 비율 지표면 합계끼리 나눔(분모 0 -> NaN)."""
@@ -6058,7 +6098,7 @@ if side["page"].startswith("13."):
                 st.caption("EP를 굵은 선으로 강조했어요. 막대로 볼 때는 '묶음 막대'가 채널끼리 비교하기 좋아요. 취소가 먼저 잡힌 날은 값이 마이너스로 내려가요.")
 
             # 월별 전년비 (마감된 달은 전년 같은 달, 진행 중인 달은 전년 동요일)
-            st.markdown(f"#### 월별 전년비 · {_lux_tag} · {_lux_agg}")
+            st.markdown(f"#### 월별 전년비 · {_lux_tag} · {_lux_agg}" + _ad_tag(_lux_view.startswith("전체")), unsafe_allow_html=True)
             _mon = compute_luxury_monthly_yoy(_d_sel, _lux_last.year, _lux_last, _lux_pd, _lux_basis, den=_n_sel)
             _cols = list(_d_sel.columns)
             _partial_note = f"<br><span style='font-weight:400;color:#9ca3af;font-size:0.72rem;'>(~{_lux_last.day}일 누계)</span>"
@@ -6103,7 +6143,7 @@ if side["page"].startswith("13."):
                     if _v is not None and _v[2] is not None:
                         _cmp_rows.append({"월": f"{_m}월", "구분": _lbl, "전년비(%)": _v[2]})
             if _cmp_rows:
-                st.markdown(f"**전체 vs 순금+실버 제외 · 월별 전년비 (합계 / EP){'' if _lux_cust == '전체' else ' · ' + _lux_cust} · {_lux_metric}**")
+                st.markdown(f"**전체 vs 순금+실버 제외 · 월별 전년비 (합계 / EP){'' if _lux_cust == '전체' else ' · ' + _lux_cust} · {_lux_metric}**" + _ad_tag(), unsafe_allow_html=True)
                 _cmp_dom = ["전체 합계", "순금+실버 제외 합계", "전체 EP", "순금+실버 제외 EP"]
                 _cmp = alt.Chart(pd.DataFrame(_cmp_rows)).mark_line(point=True).encode(
                     x=alt.X("월:N", sort=[f"{m}월" for m in _mon_all], title=None, axis=alt.Axis(labelAngle=0)),
@@ -6160,7 +6200,7 @@ if side["page"].startswith("13."):
 # ============================================================
 if side["page"].startswith("14."):
     st.markdown("---")
-    st.markdown("### 📡 전체 채널별 전년비")
+    st.markdown("### 📡 전체 채널별 전년비" + _ad_tag(True, _ch_in[1] if isinstance(_ch_in, tuple) and len(_ch_in) == 2 else None), unsafe_allow_html=True)
     st.caption(
         "채널별 거래액 전년비 흐름을 EP와 비교해요. 'EP 대비'는 그 채널 전년비에서 EP 전년비를 뺀 %p 차이예요 "
         "(플러스면 EP보다 잘 가는 채널, 마이너스면 EP보다 더 빠지는 채널). 전년비는 위 '비교 기준'을 따라요(동요일 = 364일 전 같은 요일, 동일 = 작년 같은 월·일)."
@@ -6242,7 +6282,7 @@ if side["page"].startswith("14."):
             render_insight_panel(generate_channel_page_insights(
                 _sum_rows, _periods, "월" if _ch_unit == "월별" else "주", _ch_kind, _ch_cat, _ch_pd,
             ))
-            st.markdown(f"#### 채널별 전년비 흐름 · {_ch_kind} · {_ch_cat} · {_ch_unit} · {_ch_agg}")
+            st.markdown(f"#### 채널별 전년비 흐름 · {_ch_kind} · {_ch_cat} · {_ch_unit} · {_ch_agg}" + _ad_tag(), unsafe_allow_html=True)
             if _ch_unit == "주차별":
                 st.caption("* 표시는 진행 중인 주(전년 동요일 같은 일수끼리 비교)예요.")
             _plot_rows = [
@@ -6315,7 +6355,7 @@ if side["page"].startswith("14."):
             # --- ③ 정상·이월·입점 x 카테고리 히트맵: EP만 유독 빠지는/느는 칸 찾기 ---
             if isinstance(_ch_in, tuple) and len(_ch_in) == 2:
                 st.markdown("---")
-                st.markdown("#### 🧩 정상·이월·입점 × 카테고리 · EP vs 전사 전년비")
+                st.markdown("#### 🧩 정상·이월·입점 × 카테고리 · EP vs 전사 전년비" + _ad_tag(True, _rc2[1]), unsafe_allow_html=True)
                 st.caption(
                     f"정상 = e-영업1, 이월 = e-영업2, 입점 = e-영업3+4 · 위 조회 기간({_rc2[0]:%m/%d}~{_rc2[1]:%m/%d}) · "
                     f"비교 기준({_ch_basis}) 적용, 위 구분·카테고리 선택과는 무관하게 전부 보여줘요. "

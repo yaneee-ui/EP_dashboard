@@ -235,14 +235,21 @@ def _cat_list(items, up):
     )
 
 
-def render_home(df_ep, df_traffic, df_category, df_product, df_total_daily, df_coupon_daily, df_lux, df_chall, ep_date_col):
+def render_home(df_ep, df_traffic, df_category, df_product, df_total_daily, df_coupon_daily, df_lux, df_chall, ep_date_col,
+                quality_frames=None, ad_badge=""):
+    """quality_frames: 데이터 품질 점검에 쓸 원본(쇼검 APP 합산 전) dict — traffic/category/total_daily/lux/chall.
+    ad_badge: 쇼검 APP 합산이 반영된 섹션 제목에 붙일 표시(HTML, 꺼져 있으면 빈 문자열)."""
     if df_traffic is None or df_traffic.empty:
         st.info("데이터가 없습니다. 사이드바에서 데이터를 업로드해주세요.")
         return
     ref = df_traffic["날짜"].max().normalize()
 
+    # 품질 점검(상품÷카테고리 비율 등)은 항상 원본으로 한다 — 합산한 값을 쓰면 정상 데이터가 이상으로 보일 수 있다
+    q = quality_frames or {}
     quality = compute_data_quality(
-        df_ep, df_traffic, df_category, df_product, df_total_daily, df_coupon_daily, df_lux, df_chall, ep_date_col=ep_date_col,
+        df_ep, q.get("traffic", df_traffic), q.get("category", df_category), df_product,
+        q.get("total_daily", df_total_daily), df_coupon_daily, q.get("lux", df_lux), q.get("chall", df_chall),
+        ep_date_col=ep_date_col,
     )
 
     # --- 머리말: 기준일 + 데이터 상태 배지 ---
@@ -256,15 +263,15 @@ def render_home(df_ep, df_traffic, df_category, df_product, df_total_daily, df_c
 
     # --- 1) 어제 실적 ---
     rows, _cfg, _ = compute_bpu_comparison_rows(df_traffic, "일별", ref)
-    _section("📌 핵심 지표", "전일비 · 전년 동요일비(364일 전)")
+    _section("📌 핵심 지표" + ad_badge, "전일비 · 전년 동요일비(364일 전)")
     _kpi_cards(rows, ref)
 
     # --- 2) 이번 달 진행 ---
-    _section("📅 이번 달 진행", "누적 · 마감예상 · 연 목표")
+    _section("📅 이번 달 진행" + ad_badge, "누적 · 마감예상 · 연 목표")
     _month_progress(df_traffic, ref)
 
     # --- 3) 사업부별 거래액 ---
-    _section("🏢 사업부별 거래액", "전체 · e-영업1~4 · 자사/입점")
+    _section("🏢 사업부별 거래액" + ad_badge, "전체 · e-영업1~4 · 자사/입점")
     by = {(r["metric_label"], r["bpu"]): r["stats"] for r in rows}
     head = "<th>매체</th><th>거래액</th><th>전일비</th><th>전주평균비</th><th>전년동요일비</th>"
     body = ""
@@ -284,7 +291,7 @@ def render_home(df_ep, df_traffic, df_category, df_product, df_total_daily, df_c
     )
 
     # --- 4) 주목할 변화 ---
-    _section("🔔 주목할 변화", f"전일 {DROP_PREV_PCT:.0f}% · 전년 동요일 {DROP_YOY_PCT:.0f}% 이하 하락 / +{SURGE_YOY_PCT:.0f}% 이상 상승")
+    _section("🔔 주목할 변화" + ad_badge, f"전일 {DROP_PREV_PCT:.0f}% · 전년 동요일 {DROP_YOY_PCT:.0f}% 이하 하락 / +{SURGE_YOY_PCT:.0f}% 이상 상승")
     watch = compute_watch_items(rows)
     if watch:
         drops = [w for w in watch if w["kind"] == "drop"]

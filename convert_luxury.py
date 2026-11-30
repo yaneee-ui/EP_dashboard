@@ -9,6 +9,9 @@
 원본: UTF-16 탭 구분. 첫 줄은 'AF대분류명(  /  당년신규여부)' 머리글이고, '결제_연도(YYYY)'가 적힌 줄까지가 머리글이다.
   - 2026-11-24부터 (새 형식): 머리글 3단 = 지표(거래액/주문고객수) / 유입채널(EP·직접·광고·제휴·PUSH) / 당년신규여부(Y/N)
       -> 고객구분 Y = "신규", N = "기존". 전체 = 신규 + 기존.
+  - 2026-11-30부터 디바이스(앱PC모바일구분 A/M/P)가 채널과 신규여부 사이에 들어간 4단 형식도 받는다.
+      -> 디바이스는 합쳐서 저장한다 (결과 컬럼은 그대로). 여기 '광고'는 쇼핑검색광고만이 아니라 모든 광고라서,
+         광고 A(앱)를 그대로 EP에 더하면 안 된다. 쇼검 APP 합산은 ep_ad_app_cat.csv로 한다.
   - 예전 형식: 머리글 1단 = 유입채널, 지표는 거래액만 -> 고객구분 "전체", 주문고객수 없음(빈칸).
 일자 행 = 결제_일자(YYYYMMDD), '총계' 행은 검산용으로만 쓴다. 빈칸 = 그 채널 거래 없음(0).
 주문고객수는 채널·고객구분별 값이라, 채널끼리 더한 합계는 여러 채널로 산 고객이 중복될 수 있다.
@@ -33,6 +36,7 @@ OUT = "ep_luxury_channel.csv"
 DATE_COL, YEAR_COL, CAT_COL = "결제_일자(YYYYMMDD)", "결제_연도(YYYY)", "영업상품카테고리명"
 METRICS = {"거래액", "주문고객수"}
 CUST = {"Y": "신규", "N": "기존"}
+DEVICES = {"A", "M", "P"}
 
 
 def _num(s):
@@ -65,6 +69,8 @@ for kind, path in SRCS.items():
         levels = [str(v).strip() for v in hdr_rows[i].tolist() if pd.notna(v)]
         if len(levels) == 3 and levels[0] in METRICS and levels[2] in CUST:      # 새 형식
             col_info[i] = (levels[0], levels[1], CUST[levels[2]])
+        elif len(levels) == 4 and levels[0] in METRICS and levels[2] in DEVICES and levels[3] in CUST:  # 디바이스 포함 형식
+            col_info[i] = (levels[0], levels[1], CUST[levels[3]])  # 디바이스는 아래 pivot에서 합쳐진다
         elif len(levels) == 1:                                                  # 예전 형식
             col_info[i] = ("거래액", levels[0], "전체")
         else:

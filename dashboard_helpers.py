@@ -1012,6 +1012,13 @@ DATA_BASIS_NOTES = [
 # 광고 APP 실적을 EP에 더해 주면 전년 EP와 같은 기준이 된다. 원본 하나(카테고리 x BPU x 신규여부)로
 # 전체/BPU/카테고리/신규를 모두 만들기 때문에 켜도 전체 = BPU합 = 카테고리합이 유지된다.
 EP_AD_APP_START = pd.Timestamp("2026-11-19")
+# 합산이 실제로 반영된 부분의 제목 옆에만 붙는 초록 표시 (app.py의 _ad_tag()로 사용)
+AD_APP_BADGE = (
+    " <span data-adapp='1' title='11/19 이후 EP 거래액·구매객수에 쇼핑검색광고 APP 실적을 더한 값이에요. 전년은 EP 그대로예요. "
+    "트래픽은 그대로라 CR은 조금 높게 보일 수 있어요.' style='cursor:help;display:inline-block;vertical-align:middle;margin-left:6px;padding:1px 8px;"
+    "border-radius:999px;background:#d1fae5;color:#065f46;font-size:0.7rem;font-weight:600;line-height:1.6;"
+    "white-space:nowrap;'>쇼검 APP 합산</span>"
+)
 
 
 def _add_ad_metrics(df, add, keys, base_mask):
@@ -1047,66 +1054,102 @@ def _add_ad_metrics(df, add, keys, base_mask):
     return missing
 
 
-def apply_ep_ad_app(df_traffic, df_total_daily, df_ad_cat, df_category=None):
+def apply_ep_ad_app(frames, df_ad_cat):
     """EP 실적에 쇼핑검색광고 APP 실적을 더한 복사본을 돌려준다 (원본 DataFrame은 건드리지 않음).
-    반환: (df_traffic, df_total_daily, df_category, missing) — missing은 붙일 행이 없던 거래액 합.
-    - df_traffic: BPU Total·e-영업1~4 x 회원구분 전체/신규 (신규 = 당년신규여부 Y, EP 신규와 같은 기준)
-    - df_category: 브랜드=전체 행(카테고리별 + 카테고리=전체) x 회원구분 전체/신규
-    - df_total_daily: 채널 EP에 더하고 광고에서 같은 금액을 뺀다 (전체는 그대로)
-    회원/기존/비회원, 브랜드·상품 단위, 트래픽은 원본에 구분이 없어서 그대로 둔다.
+    frames: {"traffic", "category", "total_daily", "total_daily_seg", "chall", "lux"} 중 있는 것만.
+    반환: 같은 키의 dict (+ "missing": 붙일 행이 없던 거래액 합).
+    - 회원구분: 전체·회원 = 신규+기존(비회원은 거래액이 항상 0이라 회원 = 전체), 신규 = 당년신규여부 Y, 기존 = N. 비회원은 그대로.
+    - traffic: BPU Total·e-영업1~4 / category: 브랜드=전체 행(카테고리별 + 카테고리=전체).
+      더한 거래액은 category의 '쇼검APP' 열에도 남긴다(브랜드별 화면처럼 합산 전 합계가 필요한 곳에서 뺄 때 사용).
+    - total_daily·total_daily_seg·chall(14번)·lux(13번): 채널 EP에 더하고 광고에서 같은 금액을 뺀다 (채널 합계는 그대로).
+      13번은 쇼검 원본에 순금+실버 구분이 없어서 '전체 (순금+실버 포함)'에만 들어가도록 구분 '쇼검APP' 행으로 추가한다
+      (쇼검 원본의 EP 명품 = 13번 전체와 날짜·신규여부·디바이스별로 같은 것 확인함).
+    브랜드·상품 단위, 트래픽, EP채널(Data.xlsx)은 원본에 구분이 없어서 그대로 둔다.
     주문고객수는 카테고리·BPU별 값을 더한 것이라, 여러 카테고리에서 산 고객은 중복된다(전체 구매객수 기준 +1~2%)."""
+    out = dict(frames)
+    out["missing"] = 0.0
     if df_ad_cat is None or df_ad_cat.empty:
-        return df_traffic, df_total_daily, df_category, 0.0
+        return out
     ac = df_ad_cat[(df_ad_cat["디바이스"] == "A") & (df_ad_cat["날짜"] >= EP_AD_APP_START)]
     if ac.empty:
-        return df_traffic, df_total_daily, df_category, 0.0
+        return out
     _cols = ["거래액", "주문고객수"]
-    seg = pd.concat([ac.assign(회원구분="전체"), ac[ac["신규"] == "Y"].assign(회원구분="신규")])
+    seg = pd.concat([
+        ac.assign(회원구분="전체"), ac.assign(회원구분="회원"),
+        ac[ac["신규"] == "Y"].assign(회원구분="신규"), ac[ac["신규"] == "N"].assign(회원구분="기존"),
+    ])
     by_bpu = seg.groupby(["날짜", "BPU", "회원구분"], as_index=False)[_cols].sum()
     by_total = seg.groupby(["날짜", "회원구분"], as_index=False)[_cols].sum().assign(BPU="Total")
-    by_cat = seg.groupby(["날짜", "BPU", "카테고리", "회원구분"], as_index=False)[_cols].sum()
 
-    keys = ["날짜", "BPU", "회원구분"]
-    tr = df_traffic.copy().reset_index(drop=True)
-    missing = _add_ad_metrics(tr, pd.concat([by_total, by_bpu], ignore_index=True)[keys + _cols], keys, tr["BPU"].notna())
+    tr = frames.get("traffic")
+    if tr is not None and not tr.empty:
+        keys = ["날짜", "BPU", "회원구분"]
+        tr = tr.copy().reset_index(drop=True)
+        out["missing"] += _add_ad_metrics(
+            tr, pd.concat([by_total, by_bpu], ignore_index=True)[keys + _cols], keys, tr["BPU"].notna())
+        out["traffic"] = tr
 
-    cat = df_category
+    cat = frames.get("category")
     if cat is not None and not cat.empty and "브랜드" in cat.columns:
         cat = cat.copy().reset_index(drop=True)
+        before = cat["거래액"].astype(float)
+        by_cat = seg.groupby(["날짜", "BPU", "카테고리", "회원구분"], as_index=False)[_cols].sum()
         cat_add = pd.concat([by_cat, by_bpu.assign(카테고리="전체")], ignore_index=True)
-        missing += _add_ad_metrics(cat, cat_add, ["날짜", "BPU", "카테고리", "회원구분"], cat["브랜드"] == "전체")
+        out["missing"] += _add_ad_metrics(
+            cat, cat_add, ["날짜", "BPU", "카테고리", "회원구분"], cat["브랜드"] == "전체")
+        cat["쇼검APP"] = (cat["거래액"].astype(float) - before).astype("float32")
+        out["category"] = cat
 
-    td = df_total_daily
+    def _move(df, add, keys):
+        # 채널 EP에 더하고 광고에서 같은 금액을 뺀다
+        df = df.copy().reset_index(drop=True)
+        amt = df[keys].merge(add, on=keys, how="left")["거래액"].fillna(0).values
+        sign = (df["채널"] == "EP").astype(int).values - (df["채널"] == "광고").astype(int).values
+        df["거래액"] = df["거래액"].astype(float) + amt * sign
+        return df
+
+    td = frames.get("total_daily")
     if td is not None and not td.empty:
-        td = td.copy()
-        add = ac.groupby("날짜")["거래액"].sum()
-        for ch, sign in (("EP", 1), ("광고", -1)):
-            mm = (td["채널"] == ch) & td["날짜"].isin(add.index)
-            td.loc[mm, "거래액"] = td.loc[mm, "거래액"].astype(float) + sign * td.loc[mm, "날짜"].map(add).values
-    return tr, td, cat, missing
+        out["total_daily"] = _move(td, ac.groupby("날짜", as_index=False)["거래액"].sum(), ["날짜"])
+    ts = frames.get("total_daily_seg")
+    if ts is not None and not ts.empty:
+        out["total_daily_seg"] = _move(ts, by_total[["날짜", "회원구분", "거래액"]], ["날짜", "회원구분"])
+
+    ch = frames.get("chall")
+    if ch is not None and not ch.empty:
+        kind_of = {bpu: k for k, bpus in KIND_BPU.items() for bpu in bpus}
+        add = ac.assign(구분=ac["BPU"].map(kind_of)).groupby(["날짜", "구분", "카테고리"], as_index=False)["거래액"].sum()
+        add = add[add["날짜"] <= ch["날짜"].max()]
+        out["chall"] = pd.concat(
+            [ch, add.assign(채널="EP"), add.assign(채널="광고", 거래액=-add["거래액"])], ignore_index=True,
+        )[list(ch.columns)].sort_values("날짜").reset_index(drop=True)
+
+    lux = frames.get("lux")
+    if lux is not None and not lux.empty and luxury_has_segments(lux):
+        add = ac[(ac["카테고리"] == "명품") & (ac["날짜"] <= lux["날짜"].max())]
+        add = add.assign(고객구분=add["신규"].map({"Y": "신규", "N": "기존"}), 구분=LUXURY_AD_APP_KIND)
+        add = add.groupby(["날짜", "구분", "고객구분"], as_index=False)[_cols].sum()
+        out["lux"] = pd.concat(
+            [lux, add.assign(채널="EP"),
+             add.assign(채널="광고", 거래액=-add["거래액"], 주문고객수=-add["주문고객수"])], ignore_index=True,
+        )[list(lux.columns)].sort_values("날짜").reset_index(drop=True)
+    return out
 
 
 def render_data_basis_notes(last_date=None, ad_app_on=None, ad_app_last=None):
     """집계 기준 변경 안내(한 줄 박스). last_date가 변경 시점보다 앞이면 표시하지 않는다.
-    ad_app_on: 'EP + 쇼검 APP 합산' 버튼 상태(True/False). None이면 버튼 안내 없이 기존 문구만."""
+    ad_app_on: 'EP + 쇼검 APP 합산'이 적용된 상태인지(True/False). None이면 버튼 안내 없이 기존 문구만.
+    켜져 있을 때는 상단 박스를 띄우지 않고 실제로 반영된 부분의 제목에만 AD_APP_BADGE를 붙인다.
+    (단, 쇼검 APP 원본이 EP실적보다 늦으면 그 뒤 날짜는 EP만이라 전년비가 낮게 보이므로 그때만 경고한다)"""
     if ad_app_on and (last_date is None or pd.Timestamp(last_date) >= EP_AD_APP_START):
-        _upto = f" (쇼검 APP 원본 ~{pd.Timestamp(ad_app_last):%m/%d})" if ad_app_last is not None else ""
-        # 쇼검 APP 원본이 EP실적보다 늦으면, 그 뒤 날짜는 EP만이라 전년비가 낮게 보인다
-        _late = (f"<b style='color:#c2410c;'>⚠️ {pd.Timestamp(ad_app_last) + pd.Timedelta(days=1):%m/%d}부터는 쇼검 APP 원본이 "
-                 "아직 없어서 EP만 보여요.</b> "
-                 if ad_app_last is not None and last_date is not None
-                 and pd.Timestamp(ad_app_last) < pd.Timestamp(last_date) else "")
-        st.markdown(
-            "<div style='background:#ecfdf5;border:1px solid #a7f3d0;border-left:4px solid #10b981;border-radius:8px;"
-            "padding:7px 12px;margin:2px 0 8px;font-size:0.82rem;color:#065f46;line-height:1.55;'>"
-            "✅ <b>EP + 쇼검 APP 합산 보기 중</b> · 11/19 이후 EP 거래액·구매객수에 쇼핑검색광고 APP 실적을 더했어요"
-            f"{_upto}. 전년은 EP 그대로라 기존과 같은 기준으로 비교돼요. "
-            "<b>전체 · BPU별 · 카테고리별 · 신규</b>까지 반영돼요"
-            "(회원/기존/비회원·브랜드·상품·채널별 화면은 원본 그대로). "
-            f"{_late}"
-            "트래픽은 그대로라 CR은 조금 높게 보일 수 있어요. 사이드바 '보기 기준'에서 끌 수 있어요.</div>",
-            unsafe_allow_html=True,
-        )
+        if ad_app_last is not None and last_date is not None and pd.Timestamp(ad_app_last) < pd.Timestamp(last_date):
+            st.markdown(
+                "<div data-adapp-note='1' style='background:#fff7ed;border:1px solid #fed7aa;border-left:4px solid #f97316;"
+                "border-radius:8px;padding:7px 12px;margin:2px 0 8px;font-size:0.82rem;color:#9a3412;line-height:1.55;'>"
+                f"⚠️ <b>{pd.Timestamp(ad_app_last) + pd.Timedelta(days=1):%m/%d}부터는 쇼검 APP 원본이 아직 없어서 EP만 보여요.</b> "
+                "그 뒤 날짜는 '쇼검 APP 합산' 표시가 있어도 전년비가 실제보다 낮게 보여요.</div>",
+                unsafe_allow_html=True,
+            )
         return
     for n in DATA_BASIS_NOTES:
         if last_date is not None and pd.Timestamp(last_date) < n["start"]:
@@ -3385,7 +3428,7 @@ def render_category_movers(rows, caption=None):
 
 
 
-def render_event_comparison_summary(result, label_a="작년", label_b="올해"):
+def render_event_comparison_summary(result, label_a="작년", label_b="올해", ad_badge=""):
     """compute_event_comparison() 결과를 '한눈에 보는' 대시보드 형태로 그린다
     (KPI 카드 + BPU별 거래액 바 차트 + 카테고리 Top 변동 + 쿠폰 비용률 카드).
     상세 표(render_event_comparison_tables)는 이 요약 아래 expander에 넣는 용도로
@@ -3395,7 +3438,7 @@ def render_event_comparison_summary(result, label_a="작년", label_b="올해"):
     _bpu_lookup = {(r["지표"], r["구분"]): r for r in result["bpu_rows"]}
 
     # --- 1) Total KPI 카드 ---
-    st.markdown("**핵심 지표 (Total · 일평균)**")
+    st.markdown("**핵심 지표 (Total · 일평균)**" + ad_badge, unsafe_allow_html=True)
     _metrics = ["트래픽", "회원 트래픽", "거래액", "구매객수", "CR", "객단가"]
     _cols = st.columns(len(_metrics))
     for i, m in enumerate(_metrics):
@@ -3425,7 +3468,7 @@ def render_event_comparison_summary(result, label_a="작년", label_b="올해"):
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
 
     # --- 2) BPU별 거래액 비교 바 차트 ---
-    st.markdown("**BPU별 거래액 비교**  ·  <span style='color:#6b7280;font-size:0.85rem'>일평균</span>", unsafe_allow_html=True)
+    st.markdown("**BPU별 거래액 비교**  ·  <span style='color:#6b7280;font-size:0.85rem'>일평균</span>" + ad_badge, unsafe_allow_html=True)
     _bar_rows = []
     for b in ["e-영업1", "e-영업2", "e-영업3", "e-영업4"]:
         r = _bpu_lookup.get(("거래액", b))
@@ -3470,7 +3513,7 @@ def render_event_comparison_summary(result, label_a="작년", label_b="올해"):
 
     # --- 3) 카테고리 Top 변동 (전 BPU 합산 거래액 기준) ---
     st.markdown(
-        "**카테고리 Top 변동**  ·  <span style='color:#6b7280;font-size:0.85rem'>거래액, 일평균 · 전체(전 BPU 합산) + 정상/이월/입점</span>",
+        "**카테고리 Top 변동**  ·  <span style='color:#6b7280;font-size:0.85rem'>거래액, 일평균 · 전체(전 BPU 합산) + 정상/이월/입점</span>" + ad_badge,
         unsafe_allow_html=True,
     )
     render_category_movers(
@@ -3481,7 +3524,7 @@ def render_event_comparison_summary(result, label_a="작년", label_b="올해"):
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
 
     # --- 4) 쿠폰 비용률 카드 ---
-    st.markdown("**쿠폰 비용률**", unsafe_allow_html=True)
+    st.markdown("**쿠폰 비용률**" + ad_badge, unsafe_allow_html=True)
     _ca, _cb = result["coupon"]["A"], result["coupon"]["B"]
     _cc1, _cc2 = st.columns(2)
     for _col, _label, _stat in [(_cc1, label_a, _ca), (_cc2, label_b, _cb)]:
@@ -3506,7 +3549,7 @@ def render_event_comparison_summary(result, label_a="작년", label_b="올해"):
         st.markdown(f"<div style='font-size:0.78rem;color:#6b7280;margin-top:4px;'>{label_a} 대비 {_diff_html}</div>", unsafe_allow_html=True)
 
 
-def render_event_comparison_tables(result, label_a="작년", label_b="올해"):
+def render_event_comparison_tables(result, label_a="작년", label_b="올해", ad_badge=""):
     """compute_event_comparison() 결과를 화면용 HTML 표 3개(BPU별/카테고리별 거래액/
     카테고리별 트래픽)로 그린다. 엑셀과 동일한 숫자를 쓰므로 화면·다운로드가 항상 일치."""
 
@@ -3529,7 +3572,7 @@ def render_event_comparison_tables(result, label_a="작년", label_b="올해"):
             f"<tbody>{body}</tbody></table></div>"
         )
 
-    st.markdown("**BPU별 상세실적**  ·  <span style='color:#6b7280;font-size:0.85rem'>일평균 기준</span>", unsafe_allow_html=True)
+    st.markdown("**BPU별 상세실적**  ·  <span style='color:#6b7280;font-size:0.85rem'>일평균 기준</span>" + ad_badge, unsafe_allow_html=True)
     _sections = ""
     _cur_metric = None
     for r in result["bpu_rows"]:
@@ -3548,7 +3591,7 @@ def render_event_comparison_tables(result, label_a="작년", label_b="올해"):
     st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
     for title, metric in [("카테고리별 거래액", "거래액"), ("카테고리별 트래픽", "트래픽")]:
-        st.markdown(f"**{title}**", unsafe_allow_html=True)
+        st.markdown(f"**{title}**" + (ad_badge if metric != "트래픽" else ""), unsafe_allow_html=True)
         _body = ""
         _cur_bpu = None
         for r in result["cat_rows"][metric]:
@@ -3565,7 +3608,7 @@ def render_event_comparison_tables(result, label_a="작년", label_b="올해"):
         st.markdown(_tbl("카테고리", _body, "max-height:420px;overflow-y:auto;"), unsafe_allow_html=True)
         st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-    st.markdown("**쿠폰 비용률**", unsafe_allow_html=True)
+    st.markdown("**쿠폰 비용률**" + ad_badge, unsafe_allow_html=True)
     _ca, _cb = result["coupon"]["A"], result["coupon"]["B"]
     _rate_a = f"{_ca['비용률']:.2f}%" if _ca["비용률"] is not None else "-"
     _rate_b = f"{_cb['비용률']:.2f}%" if _cb["비용률"] is not None else "-"
@@ -4747,8 +4790,9 @@ def add_event_category_sheet(xlsx_bytes, result, title_prefix, year_a, year_b):
 
 
 LUXURY_CHANNEL_ORDER = ["EP", "직접", "광고", "제휴", "PUSH"]
+LUXURY_AD_APP_KIND = "쇼검APP"  # 'EP + 쇼검 APP 합산'을 켰을 때만 생기는 구분 (apply_ep_ad_app)
 LUXURY_KIND_OPTIONS = {
-    "전체 (순금+실버 포함)": ["순금제외", "순금+실버"],
+    "전체 (순금+실버 포함)": ["순금제외", "순금+실버", LUXURY_AD_APP_KIND],
     "순금+실버 제외": ["순금제외"],
     "순금+실버만": ["순금+실버"],
 }
