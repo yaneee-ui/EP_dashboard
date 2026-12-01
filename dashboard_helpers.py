@@ -52,6 +52,31 @@ def coupon_weekday_yoy(coupon_daily, gmv_daily, period, unit, first_date, coupon
     return coupon, gmv, rate
 
 
+def coupon_prev_same_days(coupon_daily, gmv_daily, period, unit, first_date, coupon_last, gmv_last):
+    """쿠폰 비용(주별/월별)의 전주·전월 값을 (쿠폰할인, 거래액, 비용률%)로 돌려준다. 인자는 coupon_weekday_yoy와 같다.
+    - 진행 중인 주: 지난주 월요일부터 같은 요일까지, 진행 중인 달: 지난달 1일부터 같은 일수만큼만 더한다
+      (지난달이 더 짧으면 지난달 말일까지). 이미 끝난 주/달은 지난주/지난달 전체.
+    - 쿠폰과 거래액의 마지막 날짜가 다르면 각각 자기 일수만큼 비교한다.
+    - 지난 기간이 데이터 시작일(first_date)보다 앞이면 비교하지 않는다(None)."""
+    start = pd.Timestamp(period)
+    end = raw_cutoff_date(start, unit)
+    prev_start = start - (pd.DateOffset(months=1) if unit == "월별" else pd.Timedelta(days=7))
+    prev_end = start - pd.Timedelta(days=1)
+    if prev_start < pd.Timestamp(first_date):
+        return None, None, None
+
+    def _prev_sum(s, last):
+        stop = min(end, pd.Timestamp(last))
+        if stop < start:
+            return None
+        until = prev_end if stop == end else min(prev_start + (stop - start), prev_end)
+        return float(s[(s.index >= prev_start) & (s.index <= until)].sum())
+
+    coupon, gmv = _prev_sum(coupon_daily, coupon_last), _prev_sum(gmv_daily, gmv_last)
+    rate = coupon / gmv * 100 if (coupon is not None and gmv is not None and gmv > 0) else None
+    return coupon, gmv, rate
+
+
 def _status_entry(df, date_col):
     if df is None or df.empty or date_col not in df.columns:
         return None, None, None

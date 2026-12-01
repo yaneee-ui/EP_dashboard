@@ -33,7 +33,7 @@ from utils import metric_kpi_stats, metric_period_series, week_start_label
 from styles import CUSTOM_CSS
 from insight_card import render_insight_card
 from dashboard_helpers import (
-    _ref_str, coupon_weekday_yoy, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
+    _ref_str, coupon_weekday_yoy, coupon_prev_same_days, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
     render_week_range_filter, aggregate_traffic, FF_BRAND_CODE, exclude_ff_brand,
     exclude_ff_from_traffic, _weekly_of_year, _week_labels_for_year, _correct_partial_week_yoy,
     aggregate_ep, build_weekly_report_excel, build_forecast_excel, render_excel_download,
@@ -3417,18 +3417,36 @@ if side["page"].startswith("9."):
                 _prev_coupon = _combined_full.loc[_prev_period, "쿠폰할인"] if _prev_period in _combined_full.index else None
                 _prev_gmv = _combined_full.loc[_prev_period, "거래액"] if _prev_period in _combined_full.index else None
                 _prev_rate = _combined_full.loc[_prev_period, "비용률"] if _prev_period in _combined_full.index else None
+                # 진행 중인 주/달이면 전주비·전월비도 같은 일수끼리 (며칠치를 지난 기간 전체와 비교하지 않도록)
+                _cp_full_end = raw_cutoff_date(_latest, coupon_unit)
+                _cp_partial = (
+                    not _cp_closed and coupon_unit in ("주별", "월별")
+                    and min(df_coupon_daily["날짜"].max(), df_traffic["날짜"].max()) < _cp_full_end
+                )
+                if _cp_partial:
+                    _prev_coupon, _prev_gmv, _prev_rate = coupon_prev_same_days(
+                        _cp_by_day, _gmv_by_day, _latest, coupon_unit,
+                        first_date=max(df_coupon_daily["날짜"].min(), df_traffic["날짜"].min()),
+                        coupon_last=df_coupon_daily["날짜"].max(), gmv_last=df_traffic["날짜"].max(),
+                    )
                 _yoy_coupon, _yoy_gmv, _yoy_rate = _cp_yoy(_latest)
 
                 _yoy_note = f" · 전년 동월: {_latest - pd.DateOffset(years=1):%Y년 %m월}" if _cp_closed and _yoy_coupon is not None else ""
                 if not _cp_closed:
-                    _cp_end = min(raw_cutoff_date(_latest, coupon_unit), df_coupon_daily["날짜"].max())
-                    _cp_p0, _cp_p1 = _latest - pd.Timedelta(days=364), _cp_end - pd.Timedelta(days=364)
+                    _cp_end = min(_cp_full_end, df_coupon_daily["날짜"].max())
+
+                    def _cp_rng(d0, d1):
+                        return f"{d0:%Y-%m-%d}" + (f" ~ {d1:%m-%d}" if d1 > d0 else "")
+
                     _yoy_note = (
                         " · 전년 데이터 없음" if _yoy_coupon is None else
-                        f" · 전년 동요일: {_cp_p0:%Y-%m-%d}" + (f" ~ {_cp_p1:%m-%d}" if coupon_unit != "일별" else "")
+                        f" · 전년 동요일: {_cp_rng(_latest - pd.Timedelta(days=364), _cp_end - pd.Timedelta(days=364))}"
                     )
-                    if _yoy_coupon is not None and coupon_unit != "일별" and _cp_end < raw_cutoff_date(_latest, coupon_unit):
-                        _yoy_note += f" (진행 중인 {'주' if coupon_unit == '주별' else '달이'}라 작년도 {(_cp_end - _latest).days + 1}일치만 비교)"
+                    if _cp_partial and _cp_end >= _latest:
+                        if _prev_coupon is not None:
+                            _cp_prev_end = min(_prev_period + (_cp_end - _latest), _latest - pd.Timedelta(days=1))
+                            _yoy_note = f" · {_prev_label[:-1]}: {_cp_rng(_prev_period, _cp_prev_end)}" + _yoy_note
+                        _yoy_note += f" (진행 중인 {'주라' if coupon_unit == '주별' else '달이라'} {(_cp_end - _latest).days + 1}일치끼리 비교)"
                 st.markdown(
                     f"<div class='chart-caption'>{coupon_bpu} · {coupon_type_sel} · {_cp_unit_label} · 기준: {_period_fmt(_latest)}{_yoy_note}"
                     f"{_ad_tag(True, _latest, coupon_unit)}</div>",

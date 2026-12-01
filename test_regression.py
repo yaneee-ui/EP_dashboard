@@ -370,6 +370,32 @@ def test_monthly_yoy_basis():
     check("쿠폰 월별: 전년 동요일 구간 합계", abs(cp[0] - wd["구매객수"].sum()) < 1e-6 and abs(cp[1] - wd["거래액"].sum()) < 1e-6)
 
 
+def test_coupon_prev_same_days():
+    """쿠폰 전주비·전월비: 진행 중인 주/달은 같은 일수끼리, 끝난 기간은 지난 기간 전체와 비교."""
+    from dashboard_helpers import coupon_prev_same_days
+
+    idx = pd.date_range("2025-01-01", "2026-12-31")
+    cp = pd.Series([float(i) for i in range(len(idx))], index=idx)
+    gm = pd.Series([1000.0 + i for i in range(len(idx))], index=idx)
+
+    def f(p, unit, cl, gl=None):
+        return coupon_prev_same_days(cp, gm, p, unit, "2025-01-01", cl, gl or cl)
+
+    def tot(s, a, b):
+        return float(s.loc[a:b].sum())
+
+    r = f("2026-11-30", "주별", "2026-12-02")
+    check("전주비: 진행 중인 주(월~수) ↔ 지난주 월~수", r[:2] == (tot(cp, "2026-11-23", "2026-11-25"), tot(gm, "2026-11-23", "2026-11-25")))
+    check("전주비: 비용률 = 같은 기간 쿠폰합/거래액합", abs(r[2] - r[0] / r[1] * 100) < 1e-9)
+    check("전주비: 끝난 주 ↔ 지난주 전체", f("2026-11-23", "주별", "2026-12-02")[0] == tot(cp, "2026-11-16", "2026-11-22"))
+    check("전월비: 12/1~2 ↔ 11/1~2", f("2026-12-01", "월별", "2026-12-02")[0] == tot(cp, "2026-11-01", "2026-11-02"))
+    check("전월비: 끝난 달(11월 30일) ↔ 지난달 전체(10월 31일)", f("2026-11-01", "월별", "2026-11-30")[0] == tot(cp, "2026-10-01", "2026-10-31"))
+    check("전월비: 지난달이 더 짧으면 말일까지(3/1~30 ↔ 2/1~28)", f("2026-03-01", "월별", "2026-03-30")[0] == tot(cp, "2026-02-01", "2026-02-28"))
+    r = f("2026-12-01", "월별", "2026-12-02", "2026-12-03")
+    check("쿠폰·거래액 마지막 날짜가 다르면 각자 일수만큼", r[:2] == (tot(cp, "2026-11-01", "2026-11-02"), tot(gm, "2026-11-01", "2026-11-03")))
+    check("지난 기간이 데이터 시작 전이면 비교 안 함", f("2025-01-01", "월별", "2025-01-10") == (None, None, None))
+
+
 def test_render_line_chart_handles_missing_yoy_data():
     print("\n[8] render_line_chart — 전년 데이터가 전부 없어도 안 죽는지")
     # render_line_chart는 리팩토링으로 dashboard_helpers.py에 있음 (app.py에 없으면
@@ -565,6 +591,7 @@ if __name__ == "__main__":
     test_converter_ffill_merged_cells()
     test_pct_delta_safe_handles_negative_base()
     test_monthly_yoy_basis()
+    test_coupon_prev_same_days()
     test_render_line_chart_handles_missing_yoy_data()
     test_week_of_month_no_collision_at_month_boundary()
     test_data_quality_checks()
