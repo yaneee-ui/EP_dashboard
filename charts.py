@@ -6,8 +6,8 @@
 import pandas as pd
 
 from utils import (
-    COL_BPU, COL_MATCH, COL_LOWEST, UNIT_CONFIG,
-    resample_series, is_last_period_partial,
+    COL_DATE, COL_BPU, COL_MATCH, COL_LOWEST, UNIT_CONFIG,
+    resample_series, is_last_period_partial, monthly_weekday_yoy,
 )
 
 
@@ -43,6 +43,11 @@ def main_trend_data(df_combo, metric, unit, show_yoy=True, current_year=None,
             else:
                 cand = full.index[full.index <= pd_date]
                 yoy_vals.append(full.loc[cand[-1]] if len(cand) else None)
+        if unit == "월별":  # 월별 = 전년 동요일 (월로 묶은 값에서는 구할 수 없어서 일별 원본으로 계산)
+            raw = df_combo.set_index(COL_DATE)[metric].sort_index()
+            if date_end is not None:
+                raw = raw[raw.index <= pd.Timestamp(date_end) + pd.offsets.MonthEnd(0)]
+            yoy_vals = [monthly_weekday_yoy(raw, p) for p in series.index]
         cfg = UNIT_CONFIG[unit]
         data[f"{cfg['yoy_label']}(전년)"] = yoy_vals
 

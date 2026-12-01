@@ -30,9 +30,9 @@ def _ref_str(val, is_pct=False):
 
 
 def coupon_weekday_yoy(coupon_daily, gmv_daily, period, unit, first_date, coupon_last, gmv_last):
-    """쿠폰 비용(일별/주별)의 전년 동요일(364일 전) 값을 (쿠폰할인, 거래액, 비용률%)로 돌려준다.
-    coupon_daily / gmv_daily: 날짜 index의 일자별 합계(거래 없는 날은 빠져 있어도 됨), period: 일별=그날, 주별=그 주 월요일.
-    - 진행 중인 주는 올해 데이터가 있는 날짜까지만, 작년도 같은 요일까지만 더한다(7일치와 비교하지 않도록).
+    """쿠폰 비용(일별/주별/월별)의 전년 동요일(364일 전) 값을 (쿠폰할인, 거래액, 비용률%)로 돌려준다.
+    coupon_daily / gmv_daily: 날짜 index의 일자별 합계(거래 없는 날은 빠져 있어도 됨), period: 일별=그날, 주별=그 주 월요일, 월별=1일.
+    - 진행 중인 주/달은 올해 데이터가 있는 날짜까지만, 작년도 같은 요일까지만 더한다(7일치와 비교하지 않도록).
     - 쿠폰과 거래액의 마지막 날짜가 다르면 각각 자기 마지막 날짜까지만 비교한다.
     - 작년 구간이 데이터 시작일(first_date)보다 앞이면 일부만 더해지므로 비교하지 않는다(None)."""
     shift = pd.Timedelta(days=364)
@@ -1360,7 +1360,7 @@ def render_line_chart(chart_df, height=350, unit="일별", yoy_actual_dates=None
     # 안 보이고, 대신 아래 매핑된 라벨만 쓴다.
     _YOY_LEGEND_LABEL = {
         "일별": "전년 동요일", "주별": "전년 동일주차",
-        "월별": "전년 동월(동요일 기준)", "월마감": "전년 동월",
+        "월별": "전년 동요일", "월마감": "전년 동월",
     }
     _cur_year_label = f"{int(pd.DatetimeIndex(chart_df.index).year.max()) % 100}년"
     _yoy_display_label = yoy_legend_label or _YOY_LEGEND_LABEL.get(unit, "전년")
@@ -2460,7 +2460,10 @@ def render_monthly_comparison_table(base_df, title, caption_extra=""):
 </body></html>
 """
     components.html(_mc_doc, height=_mc_frame_h, scrolling=False)
-    _cap = "일할계산(마감예상) 없이, 진행 중인 달은 있는 날짜까지의 실제값만 보여줘요."
+    _cap = (
+        "일할계산(마감예상) 없이, 진행 중인 달은 있는 날짜까지의 실제값만 보여줘요. "
+        f"전년비 기준: 테두리로 표시한 {_mc_cur_month}월은 전년 동요일({_mc_25_day_label}), 그 전 달들은 작년 같은 달이에요."
+    )
     if caption_extra:
         _cap += f" {caption_extra}"
     st.caption(_cap)
@@ -3309,8 +3312,8 @@ def compute_event_comparison(df_traffic, df_category, df_coupon_daily, range_a, 
 
 def summary_compare_ranges(unit, selected_period_date, last_date):
     """실적 요약의 조회 단위/기준 시점에 맞는 '이번 구간'과 '전년 비교 구간' (KPI 카드와 같은 규칙).
-    일별/주별 = 364일 전(동요일), 월별 = 진행 중이면 364일 전 같은 일수 / 다 끝난 달이면 작년 같은 달 전체,
-    월마감 = 작년 같은 달. 이번 구간은 데이터가 있는 마지막 날까지만 잡는다.
+    일별/주별/월별 = 364일 전(동요일, 월별은 진행 중이든 끝난 달이든 같은 기준), 월마감 = 작년 같은 달.
+    이번 구간은 데이터가 있는 마지막 날까지만 잡는다.
     반환: (cur(시작, 끝), prev(시작, 끝), 부분기간 여부)"""
     d = pd.Timestamp(selected_period_date).normalize()
     last = pd.Timestamp(last_date).normalize()
@@ -3324,7 +3327,7 @@ def summary_compare_ranges(unit, selected_period_date, last_date):
         start = full_end = d
     end = min(full_end, last)
     partial = end < full_end
-    if unit == "월마감" or (unit == "월별" and not partial):
+    if unit == "월마감":
         _ps = pd.Timestamp(start - pd.DateOffset(years=1))
         prev = (_ps, _ps + pd.offsets.MonthEnd(0))
     else:
@@ -4894,8 +4897,8 @@ def shift_prev_year(d, basis="동요일"):
 
 
 def compute_luxury_monthly_yoy(daily, year, last_date, per_day=False, basis="동요일", den=None):
-    """월별 전년비. 마감된 달은 작년 같은 달 전체와, 진행 중인 달은 1일~last_date를 전년 동요일
-    (364일 전)과 비교. 채널별 + 합계의 (올해, 전년, 전년비%) 반환: {월: {채널: (c, p, pct)}}
+    """월별 전년비. 화면에서 고른 비교 기준(basis)을 모든 달에 똑같이 쓴다:
+    동요일 = 그 달 전체(진행 중이면 1일~last_date)를 364일 전과, 동일 = 작년 같은 월·일과 비교. 채널별 + 합계의 (올해, 전년, 전년비%) 반환: {월: {채널: (c, p, pct)}}
     den(분모 일자표)을 주면 비율 지표(객단가 등): 월 합계끼리 나눈 값으로 비교 (분모 0이면 NaN)."""
     if den is not None:
         _n = compute_luxury_monthly_yoy(daily, year, last_date, False, basis)
@@ -4918,7 +4921,7 @@ def compute_luxury_monthly_yoy(daily, year, last_date, per_day=False, basis="동
         full_end = a + pd.offsets.MonthEnd(0)
         partial = full_end > last_date
         b = last_date if partial else full_end
-        if partial:
+        if partial or basis == "동요일":
             pa, pb = shift_prev_year(a, basis), shift_prev_year(b, basis)
         else:
             pa = pd.Timestamp(year - 1, m, 1)

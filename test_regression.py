@@ -332,6 +332,44 @@ def test_pct_delta_safe_handles_negative_base():
 # 6. render_line_chart: 전년 데이터가 통째로 없을 때(object dtype) 크래시 안 나는지
 #    — 2026-08-14 발견 버그 ("TypeError: bad operand type for abs(): 'NoneType'")
 # ============================================================
+def test_monthly_yoy_basis():
+    """월별 = 전년 동요일(끝난 달도), 월마감 = 작년 같은 달. 월이 끝나는 순간 기준이 바뀌던 버그 방지."""
+    from utils import UNIT_CONFIG, metric_kpi_stats, monthly_weekday_yoy, monthly_weekday_yoy_list
+    from dashboard_helpers import summary_compare_ranges, compute_luxury_monthly_yoy, coupon_weekday_yoy
+
+    idx = pd.date_range("2025-01-01", "2026-11-30")
+    rng = range(len(idx))
+    df = pd.DataFrame({"날짜": idx, "거래액": [1000.0 + (i * 37) % 911 for i in rng],
+                       "구매객수": [10.0 + (i * 7) % 13 for i in rng], "트래픽": [500.0 + (i * 11) % 97 for i in rng]})
+    d = df.set_index("날짜")
+    wd, cal = d.loc["2025-11-02":"2025-12-01"], d.loc["2025-11-01":"2025-11-30"]
+    end = pd.Timestamp("2026-11-30")
+    check("월별·월마감 이름", (UNIT_CONFIG["월별"]["yoy_label"], UNIT_CONFIG["월마감"]["yoy_label"]) == ("전년동요일비", "전년동월비"))
+    st_ = metric_kpi_stats(df, "거래액", "월별", end)
+    check("월별: 끝난 달도 전년 동요일(11/2~12/1) 일평균과 비교", abs(st_["yoy_value"] - wd["거래액"].mean()) < 1e-6)
+    st_c = metric_kpi_stats(df, "거래액", "월마감", end)
+    check("월마감: 작년 같은 달(11/1~11/30) 합계와 비교", abs(st_c["yoy_value"] - cal["거래액"].sum()) < 1e-6)
+    st_r = metric_kpi_stats(df, "CR", "월별", end)
+    check("월별 CR: 전년 동요일 구간의 분자합/분모합", abs(st_r["yoy_value"] - wd["구매객수"].sum() / wd["트래픽"].sum() * 100) < 1e-9)
+    part = df[df["날짜"] <= "2026-11-29"]
+    st_p = metric_kpi_stats(part, "거래액", "월별", end)
+    check("월별: 진행 중인 달(~11/29)도 같은 기준(11/2~11/30)", abs(st_p["yoy_value"] - d.loc["2025-11-02":"2025-11-30", "거래액"].mean()) < 1e-6)
+    check("월별: 전년 구간이 데이터 시작 전이면 비교 안 함(2025-12)", monthly_weekday_yoy(d["거래액"], "2025-12-31") is None)
+    check("월별: 2026-01은 전년(2025-01-02~) 비교 가능", monthly_weekday_yoy(d["거래액"], "2026-01-31") is not None)
+    check("월별 추이 그래프 전년선 = KPI 카드 전년 값",
+          abs(monthly_weekday_yoy_list(df, "CR", [end])[0] - st_r["yoy_value"]) < 1e-9)
+    ts = pd.Timestamp
+    check("비교 구간: 월별(끝난 달) = 동요일", summary_compare_ranges("월별", end, end)[1] == (ts("2025-11-02"), ts("2025-12-01")))
+    check("비교 구간: 월마감 = 작년 같은 달", summary_compare_ranges("월마감", end, end)[1] == (ts("2025-11-01"), ts("2025-11-30")))
+    lux = d[["거래액"]].rename(columns={"거래액": "EP"})
+    a = compute_luxury_monthly_yoy(lux, 2026, end, False, "동요일")[11]["EP"][1]
+    b = compute_luxury_monthly_yoy(lux, 2026, end, False, "동일")[11]["EP"][1]
+    check("명품·전체 채널 월별: 고른 비교 기준을 끝난 달에도 적용",
+          abs(a - wd["거래액"].sum()) < 1e-6 and abs(b - cal["거래액"].sum()) < 1e-6)
+    cp = coupon_weekday_yoy(d["구매객수"], d["거래액"], "2026-11-01", "월별", "2025-01-01", end, end)
+    check("쿠폰 월별: 전년 동요일 구간 합계", abs(cp[0] - wd["구매객수"].sum()) < 1e-6 and abs(cp[1] - wd["거래액"].sum()) < 1e-6)
+
+
 def test_render_line_chart_handles_missing_yoy_data():
     print("\n[8] render_line_chart — 전년 데이터가 전부 없어도 안 죽는지")
     # render_line_chart는 리팩토링으로 dashboard_helpers.py에 있음 (app.py에 없으면
@@ -526,6 +564,7 @@ if __name__ == "__main__":
     test_metric_kpi_stats_ratio_of_sums()
     test_converter_ffill_merged_cells()
     test_pct_delta_safe_handles_negative_base()
+    test_monthly_yoy_basis()
     test_render_line_chart_handles_missing_yoy_data()
     test_week_of_month_no_collision_at_month_boundary()
     test_data_quality_checks()

@@ -61,8 +61,10 @@ def resample_series(df: pd.DataFrame, metric: str, unit: str) -> pd.Series:
 def build_yoy_series(series: pd.Series, unit: str) -> pd.Series:
     """각 시점의 전년 비교 값을 매칭한 시계열.
 
-    - 일별/주별/월별: 364일(=52주) 전 → 동요일 비교.
+    - 일별/주별: 364일(=52주) 전 → 동요일 비교.
     - 월마감: 전년 같은 달(1년 전) → 동월 비교.
+    - 월별: 월 단위로 묶은 뒤에는 동요일 구간을 만들 수 없다(월말 라벨 - 364일은 '작년 같은 달' 값을 집어온다).
+      compute_kpi_deltas·추이 그래프는 일별 원본으로 계산하는 monthly_weekday_yoy를 쓴다.
     데이터에 해당 날짜가 없으면 가장 가까운 이전 값으로 근사한다.
     """
     if series.empty:
@@ -103,6 +105,33 @@ def _match_mean(daily: pd.Series, dates):
     if not vals:
         return None
     return sum(vals) / len(vals)
+
+
+# 원본(EP실적/EP채널/카테고리 등)이 시작하는 날. 전년 구간이 이보다 앞이면 일부 날짜만 있는 값이라 비교하지 않는다.
+DATA_START = pd.Timestamp("2025-01-01")
+
+
+def monthly_weekday_yoy(num: pd.Series, period, den: pd.Series = None, scale: float = 1.0):
+    """'월별' 조회의 전년 동요일 값 (일평균, den을 주면 분자합/분모합 비율).
+
+    period가 속한 달의 1일 ~ 말일(진행 중이면 num의 마지막 날)을 통째로 364일 앞으로 옮긴 구간을 쓴다.
+    예) 2026-11-01~30 -> 2025-11-02~12-01. 달이 끝났는지와 상관없이 같은 기준이다(월마감만 작년 같은 달과 비교).
+    num/den은 날짜 index의 일별 원본. 전년 구간에 데이터가 없거나 DATA_START보다 앞이면 None."""
+    num = num.dropna().sort_index()
+    if num.empty:
+        return None
+    shift = pd.Timedelta(days=364)
+    start = pd.Timestamp(period).normalize().replace(day=1)
+    end = min(start + pd.offsets.MonthEnd(0), num.index.max())
+    if end < start or start - shift < DATA_START:
+        return None
+    n = num[(num.index >= start - shift) & (num.index <= end - shift)]
+    if n.empty:
+        return None
+    if den is None:
+        return float(n.mean())
+    d = den[(den.index >= start - shift) & (den.index <= end - shift)].dropna()
+    return float(n.sum()) / float(d.sum()) * scale if float(d.sum()) else None
 
 
 def _partial_last_period(daily: pd.Series, unit: str):
@@ -212,6 +241,10 @@ def compute_kpi_deltas(series: pd.Series, unit: str, raw_daily: pd.Series = None
             _yoy2 = _mm([d - pd.Timedelta(days=364) for d in cur_days])
             if _yoy2 is not None:
                 yoy_ref, yoy_delta = _yoy2, _pct_delta(current, _yoy2)
+        elif unit == "월별":
+            # 끝난 달도 진행 중일 때와 같은 동요일 기준 (예전엔 월이 끝나는 순간 작년 같은 달로 기준이 바뀌었음)
+            yoy_ref = monthly_weekday_yoy(rd, series.index[-1], den_daily, scale)
+            yoy_delta = _pct_delta(current, yoy_ref)
 
     return {
         "current": current,
@@ -403,6 +436,16 @@ def metric_period_series(df: pd.DataFrame, col_name: str, unit: str) -> pd.Serie
     elif unit == "월마감" and not series.empty and d.index.max() < series.index[-1]:
         series = series.iloc[:-1]
     return series
+
+
+def monthly_weekday_yoy_list(df: pd.DataFrame, col_name: str, periods):
+    """추이 그래프('월별') 전년선용: periods(월 라벨)마다 monthly_weekday_yoy 값 목록.
+    df는 날짜 컬럼이 있는 일별 데이터(기준 시점까지만 잘라서 넘길 것). CR/객단가는 분자합/분모합."""
+    d = df.set_index("날짜").sort_index()
+    if col_name in RATIO_METRICS and all(c in d.columns for c in RATIO_METRICS[col_name][:2]):
+        nc, dc, scale = RATIO_METRICS[col_name]
+        return [monthly_weekday_yoy(d[nc], p, d[dc], scale) for p in periods]
+    return [monthly_weekday_yoy(d[col_name], p) for p in periods]
 
 
 def metric_kpi_stats(df: pd.DataFrame, col_name: str, unit: str, selected_period_date=None):

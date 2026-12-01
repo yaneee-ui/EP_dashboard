@@ -94,7 +94,7 @@ def _month_progress(df_traffic, ref):
 
     cards = [
         (f"{ref.month}월 누적 거래액 ({cur[0].month}/{cur[0].day}~{cur[1].month}/{cur[1].day}, {days}일)", _eok(mtd),
-         f"전년 동기간 {_delta(mtd_yoy)} · {_eok(mtd_prev)}"),
+         f"전년 동요일({prev[0].month}/{prev[0].day}~{prev[1].month}/{prev[1].day}) {_delta(mtd_yoy)} · {_eok(mtd_prev)}"),
     ]
     if fc_month:
         cards.append((f"{ref.month}월 마감예상", _eok(fc_month), "일할계산 · 10번 '마감 예상 실적'과 동일"))
