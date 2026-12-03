@@ -33,7 +33,7 @@ from utils import metric_kpi_stats, metric_period_series, week_start_label
 from styles import CUSTOM_CSS
 from insight_card import render_insight_card
 from dashboard_helpers import (
-    _ref_str, coupon_weekday_yoy, coupon_prev_same_days, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
+    _ref_str, coupon_weekday_yoy, coupon_prev_same_days, NAVER_API_STOP, NAVER_API_NOTE, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
     render_week_range_filter, aggregate_traffic, FF_BRAND_CODE, exclude_ff_brand,
     exclude_ff_from_traffic, _weekly_of_year, _week_labels_for_year, _correct_partial_week_yoy,
     aggregate_ep, build_weekly_report_excel, build_forecast_excel, render_excel_download,
@@ -1752,6 +1752,7 @@ if side["page"].startswith("1."):
     # ============================================================
     st.markdown("---")
     st.markdown("### 🏷️ EP 채널 지표")
+    st.caption(NAVER_API_NOTE)
 
     # 원부매칭/최저가 필터
     from utils import COL_MATCH, COL_LOWEST
@@ -3163,6 +3164,8 @@ if side["page"].startswith("4."):
             f"<tbody>{_total_row_html}{''.join(body_rows)}</tbody></table></div>"
         )
         st.markdown(table_html, unsafe_allow_html=True)
+        if pd.Timestamp(cum_end) >= NAVER_API_STOP:
+            st.caption(NAVER_API_NOTE)
 
         # 규칙 기반 자동 인사이트 — 이 페이지는 전기간비/전년비 개념이 없는 단순 누적표라
         # (표 자체에 이미 '합계' 행이 있음) 짧게 한 줄만: 선택 기간의 핵심 합계값 요약.

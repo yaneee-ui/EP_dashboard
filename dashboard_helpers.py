@@ -77,6 +77,14 @@ def coupon_prev_same_days(coupon_daily, gmv_daily, period, unit, first_date, cou
     return coupon, gmv, rate
 
 
+# 7/31 네이버 쇼핑 API 중단 — 최저가·원부매칭 데이터를 못 끌어와서, 이 날짜 이후 값은 실적 하락이 아니라 수집 중단 영향
+NAVER_API_STOP = pd.Timestamp("2026-08-01")
+NAVER_API_NOTE = (
+    "ℹ️ 7/31 네이버 쇼핑 API 중단으로 8/1부터 최저가 데이터가 없어요(0으로 표시). "
+    "원부매칭도 영향이 있어 8/1 이후 값은 이전·전년과 비교할 때 주의하세요."
+)
+
+
 def _status_entry(df, date_col):
     if df is None or df.empty or date_col not in df.columns:
         return None, None, None
