@@ -5155,7 +5155,8 @@ def decompose_gmv_yoy(uv, cr, aov, gmv):
 # 주간 모니터링 지표 (11. 주간보고용) — 12월 액션 점검용 고정 지표
 #   ① 구분별 EP 점유율 (EP 거래액 / 전 채널 거래액, 전체채널별실적)
 #   ② 회원·비회원 유입 분해 (EP실적: 비회원 = 전체 - 회원, 2025 원본엔 비회원 행이 없어서)
-#   ③ 전시 상품당 유입 (EP채널 Data.xlsx: UV / 전시상품수)
+#   ③ 전시 상품당 유입 (EP실적 UV / EP채널 Data.xlsx 전시상품수, 둘 다 있는 날짜만)
+#      EP채널 UV는 11/19부터 EP실적 UV와의 차이가 약 4% -> 10%로 벌어져서 분자는 EP실적을 쓴다(2026-12-03).
 #   ④ 신규 전환율 (EP실적: 신규 구매객수 / 신규 UV)
 # 주별 값은 sum/sum(일평균 지표는 합계 / 일수), 전년비는 그 주에 실제 있는 날짜의 364일 전(동요일)과 비교.
 # ---------------------------------------------------------------------------
@@ -5167,7 +5168,7 @@ MONITOR_METRICS = [
     ("회원 UV", "명/일", False, "일평균"),
     ("비회원 UV", "명/일", False, "일평균 · 전체 UV − 회원 UV"),
     ("비회원 비중", "%", True, "비회원 UV ÷ 전체 UV · 오르면 유입 질 하락 신호"),
-    ("전시 상품당 유입", "UV/상품", False, "EP UV ÷ 전시상품수 · EP채널 데이터"),
+    ("전시 상품당 유입", "UV/상품", False, "EP실적 UV ÷ EP채널 전시상품수"),
     ("전시상품수", "개/일", False, "일평균 · EP채널 데이터"),
     ("신규 전환율", "%", True, "신규 구매객수 ÷ 신규 UV"),
 ]
@@ -5198,11 +5199,15 @@ def _monitor_daily_parts(df_traffic, df_ep, df_ch):
     if df_ep is not None and not df_ep.empty and "평균 EP 전시 상품수" in df_ep.columns:
         e = df_ep[(df_ep["원부매칭여부"] == "Total") & (df_ep["최저가여부"] == "Total")]
         for k, bpus in kind_bpu.items():
-            sub = e[e["BPU"].isin(bpus)].groupby("날짜", observed=True)[["평균 EP UV", "평균 EP 전시 상품수"]].sum(min_count=1)
+            sub = e[e["BPU"].isin(bpus)].groupby("날짜", observed=True)[["평균 EP 전시 상품수"]].sum(min_count=1)
             if sub.empty:
                 continue
-            out["전시 상품당 유입"][k] = pd.DataFrame({"n": sub["평균 EP UV"], "d": sub["평균 EP 전시 상품수"]})
             out["전시상품수"][k] = pd.DataFrame({"n": sub["평균 EP 전시 상품수"], "d": 1.0}, index=sub.index)
+            # 유입은 EP실적 UV(회원구분 전체), 상품수는 EP채널 — 두 원본에 모두 있는 날짜만 남는다(dropna)
+            if df_traffic is not None and not df_traffic.empty:
+                tk = df_traffic[(df_traffic["회원구분"] == "전체") & df_traffic["BPU"].isin(bpus)]
+                uv = tk.groupby("날짜")["트래픽"].sum(min_count=1).astype(float)
+                out["전시 상품당 유입"][k] = pd.DataFrame({"n": uv, "d": sub["평균 EP 전시 상품수"]})
 
     if df_ch is not None and not df_ch.empty:
         for k in MONITOR_KINDS:
@@ -5370,6 +5375,7 @@ def build_weekly_monitor_excel(result):
     ws2.append([])
     ws2.append(["※ 전년비: 그 주에 실제 데이터가 있는 날짜의 364일 전(동요일)과 비교. 비율 지표(점유율·비중·전환율)는 %p 차이."])
     ws2.append(["※ 비회원 UV = 전체 UV − 회원 UV (2025 원본엔 비회원 행이 없어서). 점유율은 전체채널별실적의 정상/이월/입점 구분 기준."])
+    ws2.append(["※ 전시 상품당 유입 = EP실적 UV ÷ EP채널(Data.xlsx) 전시상품수, 두 원본에 모두 있는 날짜만."])
     ws2.column_dimensions["A"].width = 22
     ws2.column_dimensions["B"].width = 14
     buf = io.BytesIO()

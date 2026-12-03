@@ -4083,6 +4083,7 @@ if side["page"].startswith("11."):
             st.caption(
                 "칸마다 위: 올해 주간 값, 아래: 전년비 (전년 동요일 값). 비율 지표(점유율·비중·전환율)는 %p 차이. "
                 "비회원 UV = 전체 − 회원. 비회원 비중은 오르면 유입 질이 떨어지는 신호. "
+                "전시 상품당 유입 = EP실적 UV ÷ EP채널 전시상품수. "
                 f"최신 주는 출처별로 데이터가 있는 날짜까지만 비교해요 (마지막 날짜: {_mon_last})."
             )
             st.markdown(render_weekly_monitor_html(_mon), unsafe_allow_html=True)

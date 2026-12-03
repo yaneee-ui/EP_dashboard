@@ -396,6 +396,27 @@ def test_coupon_prev_same_days():
     check("지난 기간이 데이터 시작 전이면 비교 안 함", f("2025-01-01", "월별", "2025-01-10") == (None, None, None))
 
 
+def test_monitor_uv_per_item():
+    """주간 모니터링 '전시 상품당 유입'은 EP실적 UV / EP채널 전시상품수 (EP채널 UV 아님)."""
+    from dashboard_helpers import compute_weekly_monitor
+
+    idx = pd.date_range("2025-01-01", "2026-12-06")
+    rows = []
+    for b in ("Total", "e-영업1", "e-영업2", "e-영업3", "e-영업4"):
+        rows.append(pd.DataFrame({"날짜": idx, "BPU": b, "회원구분": "전체", "트래픽": 1000.0, "구매객수": 1.0}))
+    tr = pd.concat(rows)
+    ep = pd.concat([pd.DataFrame({"날짜": idx, "BPU": b, "원부매칭여부": "Total", "최저가여부": "Total",
+                                  "평균 EP 전시 상품수": 500.0, "평균 EP UV": 1.0})
+                    for b in ("Total", "e-영업1", "e-영업2", "e-영업3", "e-영업4")])
+    r = compute_weekly_monitor(tr, ep, None, last_date=idx[-1])
+    v = {(x["지표"], x["구분"]): x["값"][-1] for x in r["rows"]}
+    check("상품당 유입(전체) = EP실적 UV 1000 / 상품 500 = 2.0 (EP채널 UV 아님)", abs(v[("전시 상품당 유입", "전체")] - 2.0) < 1e-9)
+    check("상품당 유입(입점) = e3+e4 합산", abs(v[("전시 상품당 유입", "입점")] - 2.0) < 1e-9)
+    r2 = compute_weekly_monitor(tr, ep[ep["날짜"] <= "2026-12-02"], None, last_date=idx[-1])
+    v2 = {(x["지표"], x["구분"]): x["값"][-1] for x in r2["rows"]}
+    check("EP채널이 늦으면 둘 다 있는 날짜만 계산", abs(v2[("전시 상품당 유입", "전체")] - 2.0) < 1e-9)
+
+
 def test_render_line_chart_handles_missing_yoy_data():
     print("\n[8] render_line_chart — 전년 데이터가 전부 없어도 안 죽는지")
     # render_line_chart는 리팩토링으로 dashboard_helpers.py에 있음 (app.py에 없으면
@@ -592,6 +613,7 @@ if __name__ == "__main__":
     test_pct_delta_safe_handles_negative_base()
     test_monthly_yoy_basis()
     test_coupon_prev_same_days()
+    test_monitor_uv_per_item()
     test_render_line_chart_handles_missing_yoy_data()
     test_week_of_month_no_collision_at_month_boundary()
     test_data_quality_checks()
