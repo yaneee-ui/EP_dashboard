@@ -417,6 +417,24 @@ def test_monitor_uv_per_item():
     check("EP채널이 늦으면 둘 다 있는 날짜만 계산", abs(v2[("전시 상품당 유입", "전체")] - 2.0) < 1e-9)
 
 
+def test_period_notes_deeplink():
+    """딥링크 이슈(11/30~12/3 16시)는 매체·카테고리와 무관하게 모든 일별 그래프에서 기간 메모로 나온다."""
+    import ast
+    src = open("dashboard_helpers.py", encoding="utf-8").read()
+    i = src.index("DASHBOARD_PERIOD_NOTES = [")
+    seg = src[i:src.index("def period_notes_for", i)]
+    ns = {"pd": pd}
+    exec(seg, ns)
+    notes = [n for n in ns["DASHBOARD_PERIOD_NOTES"] if "딥링크" in n["label"]]
+    check("딥링크 기간 메모 1건", len(notes) == 1)
+    n = notes[0]
+    check("기간 11/30 ~ 12/3 16시", n["start"] == pd.Timestamp("2026-11-30") and n["end"] == pd.Timestamp("2026-12-03 16:00"))
+    check("매체·카테고리 제한 없음", not n.get("bpus") and not n.get("category"))
+    for bpu, cat in (("Total", "전체"), ("e-영업2", "명품"), ("입점", "골프")):
+        got = [x for x in ns["DASHBOARD_PERIOD_NOTES"] if not (x.get("bpus") and bpu not in x["bpus"]) and not (x.get("category") and cat != x["category"])]
+        check(f"{bpu}/{cat}에서도 딥링크 메모 표시", any("딥링크" in x["label"] for x in got))
+
+
 def test_render_line_chart_handles_missing_yoy_data():
     print("\n[8] render_line_chart — 전년 데이터가 전부 없어도 안 죽는지")
     # render_line_chart는 리팩토링으로 dashboard_helpers.py에 있음 (app.py에 없으면
@@ -614,6 +632,7 @@ if __name__ == "__main__":
     test_monthly_yoy_basis()
     test_coupon_prev_same_days()
     test_monitor_uv_per_item()
+    test_period_notes_deeplink()
     test_render_line_chart_handles_missing_yoy_data()
     test_week_of_month_no_collision_at_month_boundary()
     test_data_quality_checks()

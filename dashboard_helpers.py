@@ -1288,6 +1288,18 @@ DASHBOARD_PERIOD_NOTES = [
         "detail": "e-영업2에 12% EP쿠폰을 추가로 얹어 운영하는 기간이에요 (11/6~9에 이어 두 번째).",
         "caution": "이 구간의 거래액·구매전환율 변동에는 추가 쿠폰 영향이 섞여 있을 수 있으니, 전후·전년 비교할 때 참고하세요.",
     },
+    {
+        # 11/30 배치 수정 시각은 전달받지 못해 하루 전체로 표시한다. EP·쇼검 APP이 이 기간 0 근처/마이너스로 급감했다가 12/4부터 정상.
+        "start": pd.Timestamp("2026-11-30 00:00"),
+        "end": pd.Timestamp("2026-12-03 16:00"),
+        "label": "통합EP/요약EP 딥링크 이슈 (EP+쇼핑검색 APP 급감)",
+        "bpus": None,
+        "category": None,  # 매체·카테고리와 무관하게 EP 전체에 영향
+        "detail": "11/30(월) 통합EP/요약EP 배치 수정 후, 요약EP로 넘어갈 때 딥링크 파라미터가 N으로 넘어가 "
+                  "웹 링크로 열린 기간이에요. EP+쇼핑검색 APP 거래액·유입이 급감했고, 12/3(목) 16시에 수정돼 12/4부터 정상이에요.",
+        "caution": "이 구간의 EP 거래액·UV·구매객수 전년비는 실제 부진보다 낮게 보일 수 있으니, 전후·전년 비교할 때 참고하세요. "
+                   "12/3은 16시까지 영향을 받았어요.",
+    },
 ]
 
 
@@ -1322,7 +1334,7 @@ def render_period_notes(notes, chart_start=None, chart_end=None):
         if n["end"].hour or n["end"].minute:
             partial.append(f"{n['end'].month}/{n['end'].day}은 {n['end'].hour}시까지")
         partial_txt = (
-            f"{', '.join(partial)}만 적용돼서 일 단위 그래프에서는 음영 구간의 양 끝날이 부분일이에요. "
+            f"{', '.join(partial)}만 적용돼서 일 단위 그래프에서는 음영 구간의 {'양 끝날이' if len(partial) > 1 else (str(n['start'].month) + '/' + str(n['start'].day) if (n['start'].hour or n['start'].minute) else str(n['end'].month) + '/' + str(n['end'].day)) + '이'} 부분일이에요. "
             if partial else ""
         )
         st.markdown(
