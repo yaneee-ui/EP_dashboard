@@ -1192,6 +1192,24 @@ def apply_ep_ad_app(frames, df_ad_cat):
     return out
 
 
+# 25년 1/1~6/16은 아직 비상품랜딩 보정·쥬얼리(잡화→명품) 이동 전 데이터 (데이터팀 확인 중, 2026-12-07 기준).
+# 보정이 끝난 25년 원본을 받으면 이 안내를 지운다.
+PRIOR_YEAR_NOTE_END = pd.Timestamp("2025-06-16")
+PRIOR_YEAR_NOTE = (
+    "ℹ️ 25년 1/1~6/16은 비상품랜딩 보정·쥬얼리(잡화→명품) 이동 전 데이터예요(데이터팀 확인 중). "
+    "26년 같은 기간과 비교하면 정상·이월 트래픽, 명품·잡화 전년비가 다르게 보일 수 있어요."
+)
+
+
+def render_prior_year_note():
+    st.markdown(
+        "<div style='background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;border-radius:8px;"
+        "padding:6px 12px;margin:2px 0 8px;font-size:0.8rem;color:#92400e;line-height:1.55;'>"
+        f"{PRIOR_YEAR_NOTE}</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def render_data_basis_notes(last_date=None, ad_app_on=None, ad_app_last=None):
     """집계 기준 변경 안내(한 줄 박스). last_date가 변경 시점보다 앞이면 표시하지 않는다.
     ad_app_on: 'EP + 쇼검 APP 합산'이 적용된 상태인지(True/False). None이면 버튼 안내 없이 기존 문구만.

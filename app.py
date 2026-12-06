@@ -33,7 +33,7 @@ from utils import metric_kpi_stats, metric_period_series, week_start_label
 from styles import CUSTOM_CSS
 from insight_card import render_insight_card
 from dashboard_helpers import (
-    _ref_str, coupon_weekday_yoy, coupon_prev_same_days, NAVER_API_STOP, NAVER_API_NOTE, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
+    _ref_str, coupon_weekday_yoy, coupon_prev_same_days, render_prior_year_note, NAVER_API_STOP, NAVER_API_NOTE, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
     render_week_range_filter, aggregate_traffic, FF_BRAND_CODE, exclude_ff_brand,
     exclude_ff_from_traffic, _weekly_of_year, _week_labels_for_year, _correct_partial_week_yoy,
     aggregate_ep, build_weekly_report_excel, build_forecast_excel, render_excel_download,
@@ -1074,6 +1074,7 @@ components.html(
 # 집계 기준 변경 안내 — 모든 화면 맨 위 공통 (DATA_BASIS_NOTES에 항목 추가)
 render_data_basis_notes(df_traffic["날짜"].max() if not df_traffic.empty else None,
                         ad_app_on=_ad_on, ad_app_last=_ad_app_last)
+render_prior_year_note()
 
 if side["page"].startswith("0."):
     render_home(
