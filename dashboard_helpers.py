@@ -1289,13 +1289,15 @@ DASHBOARD_PERIOD_NOTES = [
         "caution": "이 구간의 거래액·구매전환율 변동에는 추가 쿠폰 영향이 섞여 있을 수 있으니, 전후·전년 비교할 때 참고하세요.",
     },
     {
-        # 11/30 배치 수정 시각은 전달받지 못해 하루 전체로 표시한다. EP·쇼검 APP이 이 기간 0 근처/마이너스로 급감했다가 12/4부터 정상.
-        "start": pd.Timestamp("2026-11-30 00:00"),
+        # 11/30 배치 수정은 '오후'로만 전달받아 정확한 시각은 모른다 — 음영은 11/30 하루를 칠하고 설명에는 '오후'로 적는다(start_txt).
+        # EP·쇼검 APP이 이 기간 0 근처/마이너스로 급감했다가 12/4부터 정상.
+        "start": pd.Timestamp("2026-11-30 12:00"),
+        "start_txt": "오후",
         "end": pd.Timestamp("2026-12-03 16:00"),
         "label": "통합EP/요약EP 딥링크 이슈 (EP+쇼핑검색 APP 급감)",
         "bpus": None,
         "category": None,  # 매체·카테고리와 무관하게 EP 전체에 영향
-        "detail": "11/30(월) 통합EP/요약EP 배치 수정 후, 요약EP로 넘어갈 때 딥링크 파라미터가 N으로 넘어가 "
+        "detail": "11/30(월) 오후 통합EP/요약EP 배치 수정 후, 요약EP로 넘어갈 때 딥링크 파라미터가 N으로 넘어가 "
                   "웹 링크로 열린 기간이에요. EP+쇼핑검색 APP 거래액·유입이 급감했고, 12/3(목) 16시에 수정돼 12/4부터 정상이에요.",
         "caution": "이 구간의 EP 거래액·UV·구매객수 전년비는 실제 부진보다 낮게 보일 수 있으니, 전후·전년 비교할 때 참고하세요. "
                    "12/3은 16시까지 영향을 받았어요.",
@@ -1328,9 +1330,13 @@ def render_period_notes(notes, chart_start=None, chart_end=None):
         dur = n["end"] - n["start"]
         hours = int(dur.total_seconds() // 3600)
         dur_txt = f"{hours // 24}일 {hours % 24}시간" if hours % 24 else f"{hours // 24}일"
+        start_txt = n.get("start_txt")  # 정확한 시각을 모를 때('오후' 등) 시각 대신 이 문구를 쓴다
+        start_disp = f"{n['start'].month}/{n['start'].day}({'월화수목금토일'[n['start'].weekday()]}) {start_txt}" if start_txt else _fmt_note_dt(n["start"])
+        if start_txt:
+            dur_txt = "약 " + (f"{hours // 24}일" if hours % 24 < 12 else f"{hours // 24 + 1}일")
         partial = []
         if n["start"].hour or n["start"].minute:
-            partial.append(f"{n['start'].month}/{n['start'].day}은 {n['start'].hour}시부터")
+            partial.append(f"{n['start'].month}/{n['start'].day}은 {start_txt or str(n['start'].hour) + '시'}부터")
         if n["end"].hour or n["end"].minute:
             partial.append(f"{n['end'].month}/{n['end'].day}은 {n['end'].hour}시까지")
         partial_txt = (
@@ -1341,7 +1347,7 @@ def render_period_notes(notes, chart_start=None, chart_end=None):
             "<div style='background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;border-radius:8px;"
             "padding:10px 14px;margin:6px 0 10px;font-size:0.84rem;color:#374151;line-height:1.65;'>"
             f"<div style='font-weight:700;color:#92400e;'>🟨 {n['label']}</div>"
-            f"<div>기간: <b>{_fmt_note_dt(n['start'])} ~ {_fmt_note_dt(n['end'])}</b> ({dur_txt})</div>"
+            f"<div>기간: <b>{start_disp} ~ {_fmt_note_dt(n['end'])}</b> ({dur_txt})</div>"
             f"<div>{n.get('detail', '')}</div>"
             f"<div style='color:#6b7280;font-size:0.8rem;'>{partial_txt}"
             f"{n.get('caution') or '이 구간의 거래액·구매전환율 변동에는 쿠폰율 상향 영향이 섞여 있을 수 있으니, 전후 비교할 때 참고하세요.'}</div></div>",

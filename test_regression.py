@@ -428,7 +428,7 @@ def test_period_notes_deeplink():
     notes = [n for n in ns["DASHBOARD_PERIOD_NOTES"] if "딥링크" in n["label"]]
     check("딥링크 기간 메모 1건", len(notes) == 1)
     n = notes[0]
-    check("기간 11/30 ~ 12/3 16시", n["start"] == pd.Timestamp("2026-11-30") and n["end"] == pd.Timestamp("2026-12-03 16:00"))
+    check("기간 11/30 오후 ~ 12/3 16시", n["start"].normalize() == pd.Timestamp("2026-11-30") and n.get("start_txt") == "오후" and n["end"] == pd.Timestamp("2026-12-03 16:00"))
     check("매체·카테고리 제한 없음", not n.get("bpus") and not n.get("category"))
     for bpu, cat in (("Total", "전체"), ("e-영업2", "명품"), ("입점", "골프")):
         got = [x for x in ns["DASHBOARD_PERIOD_NOTES"] if not (x.get("bpus") and bpu not in x["bpus"]) and not (x.get("category") and cat != x["category"])]
