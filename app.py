@@ -33,7 +33,7 @@ from utils import metric_kpi_stats, metric_period_series, week_start_label
 from styles import CUSTOM_CSS
 from insight_card import render_insight_card
 from dashboard_helpers import (
-    _ref_str, coupon_weekday_yoy, coupon_prev_same_days, render_prior_year_note, NAVER_API_STOP, NAVER_API_NOTE, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
+    _ref_str, coupon_weekday_yoy, coupon_month_yoy, coupon_prev_same_days, render_prior_year_note, NAVER_API_STOP, NAVER_API_NOTE, _status_entry, BPU_GROUPS, _reset_date_range, follow_latest_range,
     render_week_range_filter, aggregate_traffic, FF_BRAND_CODE, exclude_ff_brand,
     exclude_ff_from_traffic, _weekly_of_year, _week_labels_for_year, _correct_partial_week_yoy,
     aggregate_ep, build_weekly_report_excel, build_forecast_excel, render_excel_download,
@@ -257,7 +257,7 @@ with _sticky:
             if not df_coupon.empty else []
         )
         coupon_unit = "월별" if unit in ("월별", "월마감") else unit
-        _cp_closed = unit == "월마감"  # 월마감 = 끝난 달만 + 작년 같은 달 비교 (월별 = 진행 중인 달 포함 + 동요일 비교)
+        _cp_closed = unit == "월마감"  # 월마감 = 끝난 달만 (월별 = 진행 중인 달 포함). 전년비교는 둘 다 작년 같은 달
         _cp_unit_label = "월마감" if _cp_closed else coupon_unit
 
         if not _cp_bpu_options_top:
@@ -3356,7 +3356,7 @@ if side["page"].startswith("9."):
 
         # ============================================================
         # 일별/주별 조회: 일자별 상세(ep_coupon_daily.csv) 사용
-        # 전년비교는 동요일(364일 전) 기준 — coupon_weekday_yoy 참고 (월마감만 작년 같은 달)
+        # 전년비교는 동요일(364일 전) 기준 — coupon_weekday_yoy 참고 (월별/월마감은 작년 같은 달)
         # ============================================================
         else:
             _rule = "D" if coupon_unit == "일별" else "W-SUN"
@@ -3376,20 +3376,17 @@ if side["page"].startswith("9."):
             _prev_label = _prev_label_txt
             _step = {"일별": pd.DateOffset(days=1), "주별": pd.DateOffset(weeks=1)}[coupon_unit]
 
-        _yoy_label = "전년동월비" if _cp_closed else "전년동요일비"
+        _yoy_label = "전년동월비" if coupon_unit == "월별" else "전년동요일비"
 
         def _cp_yoy(period):
-            """그 기간의 전년 (쿠폰할인, 거래액, 비용률). 월마감 = 작년 같은 달, 일별/주별/월별 = 364일 전 같은 요일."""
-            if _cp_closed:
-                _py = period - pd.DateOffset(years=1)
-                if _py not in _combined_full.index:
-                    return None, None, None
-                return tuple(_combined_full.loc[_py, c] for c in ("쿠폰할인", "거래액", "비용률"))
-            return coupon_weekday_yoy(
-                _cp_by_day, _gmv_by_day, period, coupon_unit,
+            """그 기간의 전년 (쿠폰할인, 거래액, 비용률). 월별/월마감 = 작년 같은 달, 일별/주별 = 364일 전 같은 요일."""
+            _kw = dict(
                 first_date=max(df_coupon_daily["날짜"].min(), df_traffic["날짜"].min()),
                 coupon_last=df_coupon_daily["날짜"].max(), gmv_last=df_traffic["날짜"].max(),
             )
+            if coupon_unit == "월별":
+                return coupon_month_yoy(_cp_by_day, _gmv_by_day, period, **_kw)
+            return coupon_weekday_yoy(_cp_by_day, _gmv_by_day, period, coupon_unit, **_kw)
 
         if _combined_full.empty:
             st.warning("해당 조건에 데이터가 없습니다.")
@@ -3442,10 +3439,16 @@ if side["page"].startswith("9."):
                     def _cp_rng(d0, d1):
                         return f"{d0:%Y-%m-%d}" + (f" ~ {d1:%m-%d}" if d1 > d0 else "")
 
-                    _yoy_note = (
-                        " · 전년 데이터 없음" if _yoy_coupon is None else
-                        f" · 전년 동요일: {_cp_rng(_latest - pd.Timedelta(days=364), _cp_end - pd.Timedelta(days=364))}"
-                    )
+                    if _yoy_coupon is None:
+                        _yoy_note = " · 전년 데이터 없음"
+                    elif coupon_unit != "월별":
+                        _yoy_note = f" · 전년 동요일: {_cp_rng(_latest - pd.Timedelta(days=364), _cp_end - pd.Timedelta(days=364))}"
+                    elif _cp_partial:
+                        _py_start = _latest - pd.DateOffset(years=1)
+                        _py_end = min(_py_start + (_cp_end - _latest), _py_start + pd.offsets.MonthEnd(0))
+                        _yoy_note = f" · 전년 동월: {_cp_rng(_py_start, _py_end)}"
+                    else:
+                        _yoy_note = f" · 전년 동월: {_latest - pd.DateOffset(years=1):%Y년 %m월}"
                     if _cp_partial and _cp_end >= _latest:
                         if _prev_coupon is not None:
                             _cp_prev_end = min(_prev_period + (_cp_end - _latest), _latest - pd.Timedelta(days=1))
@@ -3694,7 +3697,7 @@ if side["page"].startswith("9."):
 
                 st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-                # 전년비 비교표: 월마감 = 작년 같은 달, 일별/주별/월별 = 전년 동요일(364일 전).
+                # 전년비 비교표: 월별/월마감 = 작년 같은 달, 일별/주별 = 전년 동요일(364일 전).
                 # 일별은 위 '그래프 기간'에서 고른 날짜만, 주별은 전년 값이 있는 주만 보여준다.
                 st.markdown(f"**{_cp_unit_label} 전년비 비교**" + _ad_tag(True, _latest, coupon_unit), unsafe_allow_html=True)
                 _yoy_periods = _chart_series.index if coupon_unit == "일별" else _combined.index
@@ -3704,7 +3707,7 @@ if side["page"].startswith("9."):
                 if _cp_closed:
                     st.caption("전년 = 작년 같은 달(1일~말일) · 끝난 달만 보여줘요.")
                 elif coupon_unit == "월별":
-                    st.caption("전년 = 그 달 날짜를 364일 전 같은 요일로 옮긴 기간 (예: 11/1~30 → 작년 11/2~12/1) · 진행 중인 달은 작년도 같은 일수만큼만 비교해요.")
+                    st.caption("전년 = 작년 같은 달(월마감 기준) · 진행 중인 달은 작년 같은 날짜까지만 비교해요.")
                 else:
                     st.caption(
                         "전년 = 364일 전 같은 요일"
@@ -5747,7 +5750,7 @@ if side["page"].startswith("12."):
             "비교 기준", ["행사 진행일 (N일차끼리)", "동요일 (같은 요일끼리)"], horizontal=True,
             key="event_cmp_mode", label_visibility="collapsed",
             help="행사 진행일: 행사 첫날부터 1일차·2일차…끼리 비교해요 (보통은 이 기준). "
-                 "동요일: 행사 시작 요일이 작년과 다를 때(예: 올해 월~월 / 작년 금~금) 같은 요일끼리 맞춰 비교해요.",
+                 "동요일: 행사 시작 요일이 작년과 다를 때(예: 올해 월\\~월 / 작년 금\\~금) 같은 요일끼리 맞춰 비교해요.",
         )
         _cmp_mode = "동요일" if _cmp_mode_label.startswith("동요일") else "진행일"
 

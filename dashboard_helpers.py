@@ -30,7 +30,7 @@ def _ref_str(val, is_pct=False):
 
 
 def coupon_weekday_yoy(coupon_daily, gmv_daily, period, unit, first_date, coupon_last, gmv_last):
-    """쿠폰 비용(일별/주별/월별)의 전년 동요일(364일 전) 값을 (쿠폰할인, 거래액, 비용률%)로 돌려준다.
+    """쿠폰 비용(일별/주별)의 전년 동요일(364일 전) 값을 (쿠폰할인, 거래액, 비용률%)로 돌려준다.
     coupon_daily / gmv_daily: 날짜 index의 일자별 합계(거래 없는 날은 빠져 있어도 됨), period: 일별=그날, 주별=그 주 월요일, 월별=1일.
     - 진행 중인 주/달은 올해 데이터가 있는 날짜까지만, 작년도 같은 요일까지만 더한다(7일치와 비교하지 않도록).
     - 쿠폰과 거래액의 마지막 날짜가 다르면 각각 자기 마지막 날짜까지만 비교한다.
@@ -46,6 +46,30 @@ def coupon_weekday_yoy(coupon_daily, gmv_daily, period, unit, first_date, coupon
         if stop < start:
             return None
         return float(s[(s.index >= start - shift) & (s.index <= stop - shift)].sum())
+
+    coupon, gmv = _prev_sum(coupon_daily, coupon_last), _prev_sum(gmv_daily, gmv_last)
+    rate = coupon / gmv * 100 if (coupon is not None and gmv is not None and gmv > 0) else None
+    return coupon, gmv, rate
+
+
+def coupon_month_yoy(coupon_daily, gmv_daily, period, first_date, coupon_last, gmv_last):
+    """쿠폰 비용 '월별/월마감'의 전년 값 (쿠폰할인, 거래액, 비용률%) — 월마감 기준(작년 같은 달). 인자는 coupon_weekday_yoy와 같다.
+    - 끝난 달: 작년 같은 달 1일~말일.
+    - 진행 중인 달: 올해 데이터가 있는 날짜까지만, 작년 같은 달도 1일부터 그 날짜까지만 (예: 12/1~7 ↔ 작년 12/1~7).
+    - 작년 달이 데이터 시작일(first_date)보다 앞이면 비교하지 않는다(None)."""
+    start = pd.Timestamp(period)
+    end = raw_cutoff_date(start, "월별")
+    prev_start = start - pd.DateOffset(years=1)
+    prev_end = prev_start + pd.offsets.MonthEnd(0)
+    if prev_start < pd.Timestamp(first_date):
+        return None, None, None
+
+    def _prev_sum(s, last):
+        stop = min(end, pd.Timestamp(last))
+        if stop < start:
+            return None
+        until = prev_end if stop == end else min(prev_start + (stop - start), prev_end)
+        return float(s[(s.index >= prev_start) & (s.index <= until)].sum())
 
     coupon, gmv = _prev_sum(coupon_daily, coupon_last), _prev_sum(gmv_daily, gmv_last)
     rate = coupon / gmv * 100 if (coupon is not None and gmv is not None and gmv > 0) else None

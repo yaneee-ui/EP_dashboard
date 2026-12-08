@@ -367,7 +367,7 @@ def test_monthly_yoy_basis():
     check("명품·전체 채널 월별: 고른 비교 기준을 끝난 달에도 적용",
           abs(a - wd["거래액"].sum()) < 1e-6 and abs(b - cal["거래액"].sum()) < 1e-6)
     cp = coupon_weekday_yoy(d["구매객수"], d["거래액"], "2026-11-01", "월별", "2025-01-01", end, end)
-    check("쿠폰 월별: 전년 동요일 구간 합계", abs(cp[0] - wd["구매객수"].sum()) < 1e-6 and abs(cp[1] - wd["거래액"].sum()) < 1e-6)
+    check("coupon_weekday_yoy: 전년 동요일 구간 합계", abs(cp[0] - wd["구매객수"].sum()) < 1e-6 and abs(cp[1] - wd["거래액"].sum()) < 1e-6)
 
 
 def test_coupon_prev_same_days():
@@ -394,6 +394,32 @@ def test_coupon_prev_same_days():
     r = f("2026-12-01", "월별", "2026-12-02", "2026-12-03")
     check("쿠폰·거래액 마지막 날짜가 다르면 각자 일수만큼", r[:2] == (tot(cp, "2026-11-01", "2026-11-02"), tot(gm, "2026-11-01", "2026-11-03")))
     check("지난 기간이 데이터 시작 전이면 비교 안 함", f("2025-01-01", "월별", "2025-01-10") == (None, None, None))
+
+
+def test_coupon_month_yoy():
+    """쿠폰 월별 전년비 = 월마감 기준(작년 같은 달). 진행 중인 달은 작년 같은 날짜까지만."""
+    from dashboard_helpers import coupon_month_yoy
+
+    idx = pd.date_range("2024-01-01", "2026-12-31")
+    cp = pd.Series([float(i) for i in range(len(idx))], index=idx)
+    gm = pd.Series([1000.0 + i for i in range(len(idx))], index=idx)
+
+    def f(p, cl, gl=None, first="2025-01-01"):
+        return coupon_month_yoy(cp, gm, p, first, cl, gl or cl)
+
+    def tot(s, a, b):
+        return float(s.loc[a:b].sum())
+
+    r = f("2026-11-01", "2026-12-07")
+    check("쿠폰 월별: 끝난 달 ↔ 작년 같은 달 1일~말일", r[:2] == (tot(cp, "2025-11-01", "2025-11-30"), tot(gm, "2025-11-01", "2025-11-30")))
+    check("쿠폰 월별: 비용률 = 같은 기간 쿠폰합/거래액합", abs(r[2] - r[0] / r[1] * 100) < 1e-9)
+    check("쿠폰 월별: 진행 중인 달(12/1~7) ↔ 작년 12/1~7", f("2026-12-01", "2026-12-07")[0] == tot(cp, "2025-12-01", "2025-12-07"))
+    check("쿠폰 월별: 윤년 2월은 작년 2월 말일까지(2025-02 ↔ 2024-02-29)",
+          f("2025-02-01", "2025-03-05", first="2024-01-01")[0] == tot(cp, "2024-02-01", "2024-02-29"))
+    r = f("2026-12-01", "2026-12-06", "2026-12-07")
+    check("쿠폰 월별: 쿠폰·거래액 마지막 날짜가 다르면 각자 날짜까지",
+          r[:2] == (tot(cp, "2025-12-01", "2025-12-06"), tot(gm, "2025-12-01", "2025-12-07")))
+    check("쿠폰 월별: 작년 달이 데이터 시작 전이면 비교 안 함", f("2025-12-01", "2026-12-07") == (None, None, None))
 
 
 def test_monitor_uv_per_item():
@@ -631,6 +657,7 @@ if __name__ == "__main__":
     test_pct_delta_safe_handles_negative_base()
     test_monthly_yoy_basis()
     test_coupon_prev_same_days()
+    test_coupon_month_yoy()
     test_monitor_uv_per_item()
     test_period_notes_deeplink()
     test_render_line_chart_handles_missing_yoy_data()
