@@ -235,6 +235,20 @@ PRODUCT_DATA_PATH_FIXED_GZ = "ep_product_archive.csv.gz"
 _PRODUCT_EMPTY_COLS = ["날짜", "BPU", "카테고리", "브랜드", "상품코드", "상품명", "신규여부", "거래액", "구매건수"]
 
 
+def concat_prefer_later(frames, keys):
+    """여러 파일(과거분 → 현재분 순)을 합치되, 같은 키가 뒤 파일에도 있으면 앞 파일의 행만 버린다.
+    한 파일 안의 같은 키 여러 줄은 모두 남긴다 — 상품 데이터는 같은 상품이 신규(Y)/기존(N) 두 줄이라
+    합친 뒤 drop_duplicates를 하면 한 줄이 사라져 거래액이 빠진다."""
+    out = frames[-1]
+    for f in reversed(frames[:-1]):
+        k = [c for c in keys if c in f.columns and c in out.columns]
+        if k:
+            hit = pd.MultiIndex.from_frame(f[k].astype(str)).isin(pd.MultiIndex.from_frame(out[k].astype(str)))
+            f = f[~hit]
+        out = pd.concat([f, out], ignore_index=True)
+    return out
+
+
 @st.cache_data(ttl=3600, show_spinner="상품 데이터를 불러오는 중...")
 def load_product_data() -> pd.DataFrame:
     """상품(SKU) 단위 거래액 데이터 로드 — 카테고리별 상위 상품 랭킹에 사용.
@@ -278,12 +292,9 @@ def load_product_data() -> pd.DataFrame:
     if not frames:
         return pd.DataFrame(columns=_PRODUCT_EMPTY_COLS)
 
-    df = pd.concat(frames, ignore_index=True)
+    # 두 파일이 겹치면 현재 파일 우선. 파일 안의 신규/기존 두 줄은 그대로 둔다.
+    df = concat_prefer_later(frames, ["날짜", "BPU", "카테고리", "브랜드", "상품코드"])
     df["날짜"] = pd.to_datetime(df["날짜"])
-    _dedup_keys = [c for c in ["날짜", "BPU", "카테고리", "브랜드", "상품코드"] if c in df.columns]
-    if _dedup_keys and len(frames) > 1:
-        # 마지막(=현재 파일)에 나온 값이 우선하도록 keep="last"
-        df = df.drop_duplicates(subset=_dedup_keys, keep="last")
 
     for col in ["BPU", "카테고리", "브랜드", "상품코드", "상품명"]:
         if col in df.columns:

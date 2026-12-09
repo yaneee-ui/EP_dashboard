@@ -121,7 +121,7 @@ def check_sum_consistency(df_traffic, df_category, df_total_daily, days=7):
 
 def check_product_coverage(df_product, df_category, recent=3):
     """상품 데이터 합계 ÷ 카테고리 데이터 합계 비율이 평소보다 갑자기 떨어졌는지.
-    (상품 원본은 일부 상품이 빠져 보통 96~98% 수준 — 최신일에 raw가 덜 들어오면 이 비율이 급락)"""
+    (보통 100% 안팎 — 최신일에 raw가 덜 들어오면 이 비율이 급락)"""
     if df_product is None or df_product.empty or df_category is None or df_category.empty:
         return []
     c = df_category[(df_category["카테고리"] == "전체") & (df_category["브랜드"] == "전체")]

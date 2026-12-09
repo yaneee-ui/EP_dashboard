@@ -422,6 +422,24 @@ def test_coupon_month_yoy():
     check("쿠폰 월별: 작년 달이 데이터 시작 전이면 비교 안 함", f("2025-12-01", "2026-12-07") == (None, None, None))
 
 
+def test_product_concat_keeps_new_existing_rows():
+    """상품 데이터: 같은 상품의 신규(Y)/기존(N) 두 줄은 모두 남고, 파일이 겹치는 키만 현재 파일 우선."""
+    from data_loader import concat_prefer_later, load_product_data
+
+    k = ["날짜", "상품코드"]
+    old = pd.DataFrame({"날짜": ["2026-08-31"] * 3 + ["2026-09-01"], "상품코드": ["A", "A", "B", "A"],
+                        "신규여부": ["N", "Y", "N", "N"], "거래액": [100, 10, 5, 999]})
+    new = pd.DataFrame({"날짜": ["2026-09-01"] * 2, "상품코드": ["A", "A"], "신규여부": ["N", "Y"], "거래액": [200, 20]})
+    r = concat_prefer_later([old, new], k)
+    check("상품: 신규/기존 두 줄이 모두 남음", r[r["날짜"] == "2026-08-31"]["거래액"].sum() == 115)
+    check("상품: 겹치는 날은 현재 파일 값만", r[r["날짜"] == "2026-09-01"]["거래액"].sum() == 220)
+    check("상품: 파일이 하나면 그대로", len(concat_prefer_later([old], k)) == len(old))
+
+    raw = pd.concat([pd.read_csv(f) for f in ("ep_product_archive.csv.gz", "ep_product.csv.gz") if os.path.exists(f)])
+    got = load_product_data()["거래액"].astype("float64").sum()
+    check("상품: 로더 거래액 합 = 저장 파일 합", abs(got / raw["거래액"].sum() - 1) < 1e-5, f"{got:,.0f} vs {raw['거래액'].sum():,.0f}")
+
+
 def test_monitor_uv_per_item():
     """주간 모니터링 '전시 상품당 유입'은 EP실적 UV / EP채널 전시상품수 (EP채널 UV 아님)."""
     from dashboard_helpers import compute_weekly_monitor
@@ -658,6 +676,7 @@ if __name__ == "__main__":
     test_monthly_yoy_basis()
     test_coupon_prev_same_days()
     test_coupon_month_yoy()
+    test_product_concat_keeps_new_existing_rows()
     test_monitor_uv_per_item()
     test_period_notes_deeplink()
     test_render_line_chart_handles_missing_yoy_data()
