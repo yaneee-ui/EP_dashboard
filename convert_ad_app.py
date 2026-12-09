@@ -14,6 +14,7 @@
 """
 import glob
 import os
+import re
 import sys
 
 import pandas as pd
@@ -26,8 +27,10 @@ OUT = "ep_ad_app_cat.csv"
 
 SRC = None
 for d in DIRS:
-    # ~$ 로 시작하는 건 엑셀로 열어둔 동안 생기는 잠금 파일
-    hits = [h for h in glob.glob(os.path.join(d, "*A_M_P*카테고리*.xlsx")) if not os.path.basename(h).startswith("~$")]
+    # ~$ 로 시작하는 건 엑셀로 열어둔 동안 생기는 잠금 파일. 이름 끝에 연도가 붙은 건(_25년, _2025) 과거 연도 파일이라 제외
+    # (나중에 저장됐다고 그걸 읽으면 올해 값이 갱신되지 않고 작년 광고 APP이 합산돼 버린다)
+    hits = [h for h in glob.glob(os.path.join(d, "*A_M_P*카테고리*.xlsx"))
+            if not os.path.basename(h).startswith("~$") and not re.search("_(20)?[0-9]{2}년?[.]xlsx$", os.path.basename(h))]
     if hits:
         SRC = max(hits, key=os.path.getmtime)
         break
