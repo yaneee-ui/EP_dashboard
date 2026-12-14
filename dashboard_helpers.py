@@ -1285,6 +1285,11 @@ def metric_events_for(metric, bpu):
 # 일별 그래프에 '음영'으로 표시하고 그래프 아래에 설명을 붙이는 기간 메모.
 # bpus: 이 매체를 볼 때만 표시 / category: 이 카테고리를 볼 때만 표시 (None이면 전체)
 # 새 항목은 여기에 추가하면 된다 (시각은 시:분까지 적어두면 설명에 그대로 나오고, 음영은 날짜 단위로 칠한다).
+# kind: 색 구분 — 없으면 "coupon"(쿠폰 운영, 노랑), "issue"(장애·오류, 빨강)
+PERIOD_NOTE_STYLES = {
+    "coupon": {"icon": "🟨", "bg": "#fffbeb", "border": "#fde68a", "accent": "#f59e0b", "title": "#92400e", "shade": "#fde68a"},
+    "issue": {"icon": "🟥", "bg": "#fef2f2", "border": "#fecaca", "accent": "#ef4444", "title": "#991b1b", "shade": "#fca5a5"},
+}
 DASHBOARD_PERIOD_NOTES = [
     {
         "start": pd.Timestamp("2026-11-04 14:00"),
@@ -1313,10 +1318,20 @@ DASHBOARD_PERIOD_NOTES = [
         "caution": "이 구간의 거래액·구매전환율 변동에는 추가 쿠폰 영향이 섞여 있을 수 있으니, 전후·전년 비교할 때 참고하세요.",
     },
     {
+        "start": pd.Timestamp("2026-12-11 10:00"),
+        "end": pd.Timestamp("2026-12-14 10:00"),
+        "label": "e-영업2 EP쿠폰 추가 운영",
+        "bpus": ("e-영업2",),
+        "category": None,
+        "detail": "e-영업2에 EP쿠폰을 추가로 얹어 운영한 기간이에요 (11/6~9, 11/16~23에 이어 세 번째).",
+        "caution": "이 구간의 거래액·구매전환율 변동에는 추가 쿠폰 영향이 섞여 있을 수 있으니, 전후·전년 비교할 때 참고하세요.",
+    },
+    {
         # 11/30 배치 수정은 '오후'로만 전달받아 정확한 시각은 모른다 — 음영은 11/30 하루를 칠하고 설명에는 '오후'로 적는다(start_txt).
         # EP·쇼검 APP이 이 기간 0 근처/마이너스로 급감했다가 12/4부터 정상.
         "start": pd.Timestamp("2026-11-30 12:00"),
         "start_txt": "오후",
+        "kind": "issue",
         "end": pd.Timestamp("2026-12-03 16:00"),
         "label": "통합EP/요약EP 딥링크 이슈 (EP+쇼핑검색 APP 급감)",
         "bpus": None,
@@ -1367,10 +1382,11 @@ def render_period_notes(notes, chart_start=None, chart_end=None):
             f"{', '.join(partial)}만 적용돼서 일 단위 그래프에서는 음영 구간의 {'양 끝날이' if len(partial) > 1 else (str(n['start'].month) + '/' + str(n['start'].day) if (n['start'].hour or n['start'].minute) else str(n['end'].month) + '/' + str(n['end'].day)) + '이'} 부분일이에요. "
             if partial else ""
         )
+        sty = PERIOD_NOTE_STYLES[n.get("kind", "coupon")]
         st.markdown(
-            "<div style='background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;border-radius:8px;"
+            f"<div style='background:{sty['bg']};border:1px solid {sty['border']};border-left:4px solid {sty['accent']};border-radius:8px;"
             "padding:10px 14px;margin:6px 0 10px;font-size:0.84rem;color:#374151;line-height:1.65;'>"
-            f"<div style='font-weight:700;color:#92400e;'>🟨 {n['label']}</div>"
+            f"<div style='font-weight:700;color:{sty['title']};'>{sty['icon']} {n['label']}</div>"
             f"<div>기간: <b>{start_disp} ~ {_fmt_note_dt(n['end'])}</b> ({dur_txt})</div>"
             f"<div>{n.get('detail', '')}</div>"
             f"<div style='color:#6b7280;font-size:0.8rem;'>{partial_txt}"
@@ -1399,8 +1415,8 @@ def render_line_chart(chart_df, height=350, unit="일별", yoy_actual_dates=None
     그릴 때, 지금 조회 중인 시점이 이 과거 연도 흐름에서 어디쯤(동주/동월)인지 주황 다이아몬드
     마커로 짚어준다(ref_date=chart_df 안에 실제로 있는 날짜, ref_label=마커 옆 설명 문구).
     없으면(None) 마커를 그리지 않는다.
-    period_notes: period_notes_for()가 돌려준 기간 메모 목록. 일별 그래프에서 그 기간의 날짜들을 옅은 노란
-    음영으로 칠하고(그래프 뒤), 그래프 아래에 설명 상자를 붙인다. 다른 조회 단위에선 설명 상자만 붙인다.
+    period_notes: period_notes_for()가 돌려준 기간 메모 목록. 일별 그래프에서 그 기간의 날짜들을 옅은 색
+    (쿠폰 = 노랑, 장애 = 빨강) 음영으로 칠하고(그래프 뒤), 그래프 아래에 설명 상자를 붙인다. 다른 조회 단위에선 설명 상자만 붙인다.
     yoy_legend_label: 둘째 계열(비교선)의 범례 문구를 직접 정한다(행사 비교처럼 '전년 동요일'이 아닌 경우)."""
     import altair as alt
 
@@ -1500,7 +1516,7 @@ def render_line_chart(chart_df, height=350, unit="일별", yoy_actual_dates=None
             _s0, _e0 = _n["start"].normalize(), _n["end"].normalize()
             for _d in _uniq_dates:
                 if _s0 <= pd.Timestamp(_d).normalize() <= _e0:
-                    _shade_labels.append((pd.Timestamp(_d).strftime("%m/%d"), _n["label"]))
+                    _shade_labels.append((pd.Timestamp(_d).strftime("%m/%d"), _n["label"], _n.get("kind", "coupon")))
         # 음영(사각형)을 같이 그리려면 x축이 칸(band) 스케일이어야 해서, 음영이 있을 때만 바꾼다
         x_enc = alt.X(
             "_date_label:O", title=None, sort=_label_order,
@@ -1582,12 +1598,15 @@ def render_line_chart(chart_df, height=350, unit="일별", yoy_actual_dates=None
             chart = alt.layer(chart, _ref_marker).resolve_scale(x="shared", y="shared")
 
     if _shade_labels:
-        _shade_df = pd.DataFrame(_shade_labels, columns=["_date_label", "기간 메모"])
-        _shade = alt.Chart(_shade_df).mark_rect(color="#fde68a", opacity=0.5).encode(
-            x=alt.X("_date_label:O", sort=_label_order),
-            tooltip=[alt.Tooltip("_date_label:N", title="날짜"), alt.Tooltip("기간 메모:N", title="기간 메모")],
-        )
-        chart = alt.layer(_shade, chart).resolve_scale(x="shared", y="shared")
+        _shade_df = pd.DataFrame(_shade_labels, columns=["_date_label", "기간 메모", "kind"])
+        _shades = [
+            alt.Chart(_g).mark_rect(color=PERIOD_NOTE_STYLES[_kind]["shade"], opacity=0.5).encode(
+                x=alt.X("_date_label:O", sort=_label_order),
+                tooltip=[alt.Tooltip("_date_label:N", title="날짜"), alt.Tooltip("기간 메모:N", title="기간 메모")],
+            )
+            for _kind, _g in _shade_df.groupby("kind", sort=False)
+        ]
+        chart = alt.layer(*_shades, chart).resolve_scale(x="shared", y="shared")
 
     # .interactive()를 호출하지 않으므로 휠 확대/축소·드래그 팬이 비활성화됨
     st.altair_chart(chart, use_container_width=True)

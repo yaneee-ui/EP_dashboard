@@ -479,6 +479,16 @@ def test_period_notes_deeplink():
         check(f"{bpu}/{cat}에서도 딥링크 메모 표시", any("딥링크" in x["label"] for x in got))
 
 
+def test_period_note_kinds():
+    """쿠폰 운영과 장애(딥링크)는 색이 다르고, 12/11 10시~12/14 10시 e-영업2 추가 쿠폰이 있다."""
+    from dashboard_helpers import DASHBOARD_PERIOD_NOTES as notes, PERIOD_NOTE_STYLES as sty, period_notes_for
+
+    check("딥링크는 issue, 나머지는 coupon", all(n.get("kind", "coupon") == ("issue" if "딥링크" in n["label"] else "coupon") for n in notes))
+    check("두 종류의 음영·테두리 색이 다름", sty["coupon"]["shade"] != sty["issue"]["shade"] and sty["coupon"]["accent"] != sty["issue"]["accent"])
+    dec = [n for n in period_notes_for("e-영업2", "전체") if n["start"] == pd.Timestamp("2026-12-11 10:00")]
+    check("e-영업2 12/11 10시~12/14 10시 추가 쿠폰", len(dec) == 1 and dec[0]["end"] == pd.Timestamp("2026-12-14 10:00"))
+
+
 def test_render_line_chart_handles_missing_yoy_data():
     print("\n[8] render_line_chart — 전년 데이터가 전부 없어도 안 죽는지")
     # render_line_chart는 리팩토링으로 dashboard_helpers.py에 있음 (app.py에 없으면
@@ -679,6 +689,7 @@ if __name__ == "__main__":
     test_product_concat_keeps_new_existing_rows()
     test_monitor_uv_per_item()
     test_period_notes_deeplink()
+    test_period_note_kinds()
     test_render_line_chart_handles_missing_yoy_data()
     test_week_of_month_no_collision_at_month_boundary()
     test_data_quality_checks()
