@@ -2936,15 +2936,22 @@ if side["page"].startswith("2."):
                     id_vars=["브랜드", "구분", "전년비(%)"], value_vars=["전년", "올해"], var_name="연도", value_name="거래액(백만원)"
                 )
                 if not _bb_plot.empty:
+                    # 색: 구분(정상 파랑 · 이월 주황 · 입점 초록), 연도는 진하기(전년 연하게)
+                    _bb_colors = {"정상": ("#bfdbfe", "#2563eb"), "이월": ("#fed7aa", "#f97316"), "입점": ("#bbf7d0", "#16a34a")}
+                    _bb_present = [k for k in KIND_ORDER if k in set(_bb_plot["구분"])]
+                    _bb_domain = [f"{k} {y}" for k in _bb_present for y in ("전년", "올해")]
+                    _bb_plot["범례"] = _bb_plot["구분"] + " " + _bb_plot["연도"]
                     _bb_chart = alt.Chart(_bb_plot).mark_bar().encode(
-                        x=alt.X("구분:N", sort=KIND_ORDER, title=None),
+                        x=alt.X("구분:N", sort=KIND_ORDER, title=None, axis=alt.Axis(labelAngle=0)),
                         xOffset=alt.XOffset("연도:N", sort=["전년", "올해"]),
                         y=alt.Y("거래액(백만원):Q", title=f"거래액(백만원, {_bb_amt})"),
-                        color=alt.Color("연도:N", sort=["전년", "올해"], scale=alt.Scale(domain=["전년", "올해"], range=["#cbd5e1", "#2563eb"]),
+                        color=alt.Color("범례:N", scale=alt.Scale(domain=_bb_domain, range=[c for k in _bb_present for c in _bb_colors[k]]),
                                         legend=alt.Legend(orient="top", title=None)),
                         tooltip=["브랜드", "구분", "연도", alt.Tooltip("거래액(백만원):Q", format=",.1f"), alt.Tooltip("전년비(%):Q", format="+.1f")],
-                    ).properties(width=150, height=220).facet(
-                        facet=alt.Facet("브랜드:N", title=None, sort=_bb_sel), columns=3,
+                    ).properties(width=120, height=240).facet(
+                        # 한 줄로 배치 (8개를 넘게 고르면 다음 줄로)
+                        facet=alt.Facet("브랜드:N", title=None, sort=_bb_sel), columns=min(max(len(_bb_sel), 1), 8),
+                        spacing=10,
                     )
                     st.altair_chart(_bb_chart, use_container_width=False)
             render_excel_download(
